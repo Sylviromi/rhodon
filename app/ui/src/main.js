@@ -59,13 +59,14 @@ async function showWelcome() {
   $('w-path').value = await inv('default_dir');
   $('tab-create').onclick = () => setMode(false);
   $('tab-join').onclick = () => setMode(true);
+  $('w-invite').oninput = async () => { const n = await inv('invite_name', { invite: $('w-invite').value.trim() }); if (n) $('w-name').value = n; };
   $('w-browse').onclick = async () => { const d = await T.dialog.open({ directory: true }); if (d) $('w-path').value = d; };
   $('w-go').onclick = async () => {
     $('w-err').textContent = '';
     try {
-      const path = $('w-path').value.trim();
-      if (joinMode) await inv('join_vault', { path, invite: $('w-invite').value.trim() });
-      else await inv('create_vault', { path });
+      const main = $('w-path').value.trim(), name = $('w-name').value.trim();
+      if (joinMode) await inv('join_vault', { main, name, invite: $('w-invite').value.trim() });
+      else await inv('create_vault', { main, name });
       await showApp();
     } catch (e) { $('w-err').textContent = String(e); }
   };

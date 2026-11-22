@@ -109,21 +109,41 @@ fn net_state(st: State<'_, AppState>) -> Option<serde_json::Value> {
 
 #[tauri::command]
 fn default_dir(app: AppHandle) -> String {
-    app.path().home_dir().map(|h| h.join("Rhodon")).unwrap_or_default().to_string_lossy().into()
+    let saved = app.path().app_config_dir().ok().and_then(|d| std::fs::read_to_string(d.join("main_folder")).ok());
+    saved.map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).unwrap_or_else(|| app.path().home_dir().map(|h| h.join("Rhodon")).unwrap_or_default().to_string_lossy().into())
 }
 
 #[tauri::command]
-async fn create_vault(app: AppHandle, st: State<'_, AppState>, path: String) -> R<()> {
-    std::fs::create_dir_all(&path).map_err(e)?;
-    let mut v = Vault::create(Path::new(&path), Some(rhodon_core::SERVER.into()), Some(rhodon_core::SECRET.into())).map_err(e)?;
+fn invite_name(invite: String) -> Option<String> {
+    rhodon_core::vault::invite_name(&invite)
+}
+
+fn vault_dir(app: &AppHandle, main: &str, name: &str) -> R<PathBuf> {
+    let name = name.trim();
+    if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']) {
+        return Err("invalid vault name".into());
+    }
+    if let Ok(d) = app.path().app_config_dir() {
+        let _ = std::fs::create_dir_all(&d);
+        let _ = std::fs::write(d.join("main_folder"), main.trim());
+    }
+    let dir = Path::new(main.trim()).join(name);
+    std::fs::create_dir_all(&dir).map_err(e)?;
+    Ok(dir)
+}
+
+#[tauri::command]
+async fn create_vault(app: AppHandle, st: State<'_, AppState>, main: String, name: String) -> R<()> {
+    let dir = vault_dir(&app, &main, &name)?;
+    let mut v = Vault::create(&dir, Some(rhodon_core::SERVER.into()), Some(rhodon_core::SECRET.into())).map_err(e)?;
     v.scan_disk().map_err(e)?;
     start(&app, &st, v).await
 }
 
 #[tauri::command]
-async fn join_vault(app: AppHandle, st: State<'_, AppState>, path: String, invite: String) -> R<()> {
-    std::fs::create_dir_all(&path).map_err(e)?;
-    let v = Vault::join(Path::new(&path), &invite).map_err(e)?;
+async fn join_vault(app: AppHandle, st: State<'_, AppState>, main: String, name: String, invite: String) -> R<()> {
+    let dir = vault_dir(&app, &main, &name)?;
+    let v = Vault::join(&dir, &invite).map_err(e)?;
     start(&app, &st, v).await
 }
 
@@ -283,7 +303,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
-            app_state, net_state, default_dir, create_vault, join_vault, list_files, open_doc, doc_update, aware_update, create_file, rename_file, delete_file, create_dir, rename_dir, delete_dir, list_dirs, search, invite, debug_log
+            app_state, net_state, default_dir, invite_name, create_vault, join_vault, list_files, open_doc, doc_update, aware_update, create_file, rename_file, delete_file, create_dir, rename_dir, delete_dir, list_dirs, search, invite, debug_log
         ])
         .build(tauri::generate_context!())
         .expect("error building app")
