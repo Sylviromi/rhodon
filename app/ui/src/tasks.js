@@ -6,23 +6,28 @@ import { Prec } from '@codemirror/state';
 import { syntaxTree } from '@codemirror/language';
 import { inCodeAt, inCodeNode, treeCovers } from './markdown-syntax.js';
 
-// A task item: list marker, then [ ], [] or [x] (case-insensitive), then a space or EOL.
-const taskRe = /^([ \t]*(?:[-*+]|\d+[.)])[ \t]+)\[([ xX]?)\](?=[ \t]|$)/;
-const bulletRe = /^([ \t]*)(?:[-*+]|\d+[.)])([ \t]+)/;
-const bareRe = /^([ \t]*)\[([ xX]?)\](?=[ \t]|$)/;
+// Optional blockquote markers (e.g. "> ", ">> ") plus indentation before a list marker.
+const quote = '(?:[ \\t]*>[ \\t]?)*[ \\t]*';
+// A task item: optional blockquote prefix, list marker, then [ ], [] or [x].
+const taskRe = new RegExp(`^(${quote})([-*+]|\\d+[.)])([ \\t]+)\\[([ xX]?)\\](?=[ \\t]|$)`);
+const bulletRe = new RegExp(`^(${quote})(?:[-*+]|\\d+[.)])([ \\t]+)`);
+const bareRe = new RegExp(`^(${quote})\\[([ xX]?)\\](?=[ \\t]|$)`);
+const orderedItemRe = new RegExp(`^(${quote})(\\d+)([.)])([ \\t]+)`);
+const quoteRe = /^[ \t]*(?:>[ \t]?[ \t]*)+/;
 
 export function taskInfo(line) {
   const m = taskRe.exec(line.text);
   if (!m) return null;
-  const start = line.from + m[1].length; // position of '['
+  const start = line.from + m[1].length + m[2].length + m[3].length; // position of '['
   return {
-    checked: m[2].toLowerCase() === 'x',
-    indent: /^[ \t]*/.exec(m[1])[0],
-    marker: m[1].trim(),
+    checked: m[4].toLowerCase() === 'x',
+    prefix: m[1], // blockquote markers and indentation before the list marker
+    marker: m[2],
+    gap: m[3],
     boxFrom: start,
-    boxTo: start + m[2].length + 2, // just past ']'
+    boxTo: start + m[4].length + 2, // just past ']'
     flagFrom: start + 1,
-    flagTo: start + 1 + m[2].length,
+    flagTo: start + 1 + m[4].length,
   };
 }
 
@@ -119,8 +124,9 @@ export function toggleTaskLine({ state, dispatch }) {
     const at = line.from + bare[1].length;
     changes = { from: at, to: at, insert: '- ' };
   } else {
-    const indent = /^[ \t]*/.exec(line.text)[0];
-    changes = { from: line.from, to: line.from + indent.length, insert: indent + '- [ ] ' };
+    const q = quoteRe.exec(line.text);
+    const at = line.from + (q ? q[0].length : /^[ \t]*/.exec(line.text)[0].length);
+    changes = { from: at, to: at, insert: '- [ ] ' };
   }
   dispatch(state.update({ changes, scrollIntoView: true, userEvent: 'input' }));
   return true;
@@ -136,9 +142,11 @@ export function continueTask({ state, dispatch }) {
   const t = taskInfo(line);
   if (!t) return false;
   if (!line.text.slice(t.boxTo - line.from).trim()) {
+    // Inside a blockquote, keep the quote prefix and drop just the item.
+    const keep = t.prefix.includes('>') ? line.from + t.prefix.length : line.from;
     dispatch(state.update({
-      changes: { from: line.from, to: line.to, insert: '' },
-      selection: { anchor: line.from },
+      changes: { from: keep, to: line.to, insert: '' },
+      selection: { anchor: keep },
       scrollIntoView: true,
       userEvent: 'delete',
     }));
@@ -147,9 +155,9 @@ export function continueTask({ state, dispatch }) {
   const ord = /^(\d+)([.)])$/.exec(t.marker);
   const number = ord ? Number(ord[1]) + 1 : 0;
   const marker = ord ? number + ord[2] : t.marker;
-  const insert = '\n' + t.indent + marker + ' [ ] ';
+  const insert = '\n' + t.prefix + marker + t.gap + '[ ] ';
   const changes = [{ from: line.to, insert }];
-  if (ord) changes.push(...renumberAfter(state.doc, line.to + 1, t.indent, ord[2], number));
+  if (ord) changes.push(...renumberAfter(state.doc, line.to + 1, t.prefix, ord[2], number));
   dispatch(state.update({
     changes,
     selection: { anchor: line.to + insert.length },
@@ -159,18 +167,17 @@ export function continueTask({ state, dispatch }) {
   return true;
 }
 
-const orderedItemRe = /^([ \t]*)(\d+)([.)])([ \t]+)/;
 
 // A new ordered item shifts the consecutive siblings after it, the way
 // insertNewlineContinueMarkup renumbers a plain ordered list.
-function renumberAfter(doc, from, indent, delim, expected) {
+function renumberAfter(doc, from, prefix, delim, expected) {
   const changes = [];
   for (let pos = from; pos < doc.length;) {
     const line = doc.lineAt(pos);
     const text = line.text;
     if (!text.trim()) { pos = line.to + 1; continue; }
     const m = orderedItemRe.exec(text);
-    if (m && m[1] === indent && m[3] === delim) {
+    if (m && m[1] === prefix && m[3] === delim) {
       if (+m[2] !== expected) break;
       const at = line.from + m[1].length;
       changes.push({ from: at, to: at + m[2].length, insert: String(expected + 1) });
@@ -179,7 +186,7 @@ function renumberAfter(doc, from, indent, delim, expected) {
       continue;
     }
     // Indented continuation of the current item: keep looking for siblings.
-    if (text.startsWith(indent) && /^[ \t]/.test(text.slice(indent.length))) { pos = line.to + 1; continue; }
+    if (text.startsWith(prefix) && /^[ \t]/.test(text.slice(prefix.length))) { pos = line.to + 1; continue; }
     break;
   }
   return changes;

@@ -207,6 +207,56 @@ const press = (view, key, mods = {}) => {
   view.destroy();
 }
 
+// --- blockquoted task lists ---
+{
+  const doc = '> - [ ] quoted\n> > - [x] deep\n> - [ ] next';
+  const view = make(doc);
+  assert.deepEqual(boxes(view).map((b) => b.checked), [false, true, false]);
+  assert.equal(view.contentDOM.querySelectorAll('.cm-line.cm-task-done').length, 1);
+  view.destroy();
+}
+{
+  const doc = '> plain quote\n> - bullet\n> [ ] bare\n> - [x] done';
+  const view = make(doc, doc.indexOf('plain') + 2);
+  run(view, toggleTaskLine);
+  assert.equal(view.state.doc.toString(), '> - [ ] plain quote\n> - bullet\n> [ ] bare\n> - [x] done');
+
+  view.dispatch({ selection: { anchor: view.state.doc.toString().indexOf('bullet') } });
+  run(view, toggleTaskLine);
+  assert.match(view.state.doc.toString(), /> - \[ \] bullet/);
+
+  view.dispatch({ selection: { anchor: view.state.doc.toString().indexOf('bare') } });
+  run(view, toggleTaskLine);
+  assert.match(view.state.doc.toString(), /> - \[ \] bare/);
+
+  view.dispatch({ selection: { anchor: view.state.doc.toString().indexOf('done') } });
+  run(view, toggleTaskLine);
+  assert.match(view.state.doc.toString(), /> - \[ \] done/);
+  view.destroy();
+}
+{
+  const doc = '> 1. [ ] a\n> 2. [ ] b\n> 3. [ ] c';
+  const view = make(doc, doc.indexOf('\n'));
+  run(view, continueTask);
+  assert.equal(view.state.doc.toString(), '> 1. [ ] a\n> 2. [ ] \n> 3. [ ] b\n> 4. [ ] c');
+  view.destroy();
+}
+{
+  const doc = '> - [ ] a';
+  const view = make(doc, doc.length);
+  run(view, continueTask);
+  assert.equal(view.state.doc.toString(), '> - [ ] a\n> - [ ] ');
+  view.destroy();
+}
+{
+  const doc = '> - [ ] \n> text';
+  const view = make(doc, 8);
+  assert.equal(run(view, continueTask), true);
+  assert.equal(view.state.doc.toString(), '> \n> text', 'empty quoted task keeps the quote');
+  assert.equal(view.state.selection.main.head, 2);
+  view.destroy();
+}
+
 // --- real key events go through the keymap, in order ---
 {
   const doc = '- [ ] one';
