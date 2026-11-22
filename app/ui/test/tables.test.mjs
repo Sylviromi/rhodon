@@ -11,17 +11,20 @@ for (const k of ['window', 'document', 'navigator', 'MutationObserver', 'request
   if (w[k] !== undefined) Object.defineProperty(globalThis, k, { value: w[k], configurable: true, writable: true });
 }
 globalThis.getSelection = () => w.getSelection();
+// jsdom has no layout; CodeMirror's block-widget measuring asks for client rects.
+w.Range.prototype.getClientRects = () => [];
+w.Range.prototype.getBoundingClientRect = () => ({ x: 0, y: 0, width: 0, height: 0, top: 0, left: 0, right: 0, bottom: 0 });
 
 const { EditorView } = await import('@codemirror/view');
 const { EditorState } = await import('@codemirror/state');
 const { forceParsing } = await import('@codemirror/language');
 const { markdownSupport } = await import('../src/markdown-support.js');
-const { tableKeymap, tablePlugin, nextCell } = await import('../src/tables.js');
+const { tableKeymap, tableField, nextCell } = await import('../src/tables.js');
 
 const make = (doc, pos) => {
   const view = new EditorView({
     parent: document.getElementById('ed'),
-    state: EditorState.create({ doc, selection: { anchor: pos }, extensions: [markdownSupport, tablePlugin, tableKeymap] }),
+    state: EditorState.create({ doc, selection: { anchor: pos }, extensions: [markdownSupport, tableField, tableKeymap] }),
   });
   forceParsing(view, doc.length);
   return view;
@@ -53,5 +56,25 @@ const outside = make('hello', 2);
 assert.equal(nextCell({ state: outside.state, dispatch: () => {} }), false, 'no table, no navigation');
 outside.destroy();
 view.destroy();
+
+// --- rendering when the cursor is outside the table ---
+const renderedDoc = '| a | b |\n| :-: | ---: |\n| 1 | 2 |\n\nafter';
+const renderedView = make(renderedDoc, renderedDoc.length);
+const rendered = renderedView.contentDOM.querySelector('.cm-rendered-table');
+assert.ok(rendered, 'table is rendered while the cursor is outside');
+const ths = [...rendered.querySelectorAll('th')];
+assert.deepEqual(ths.map((e) => e.textContent), ['a', 'b']);
+assert.equal(ths[0].style.textAlign, 'center');
+assert.equal(ths[1].style.textAlign, 'right');
+assert.deepEqual([...rendered.querySelectorAll('td')].map((e) => e.textContent), ['1', '2']);
+assert.equal(renderedView.contentDOM.querySelectorAll('.cm-table-head').length, 0, 'source styling hidden while rendered');
+
+const cell = rendered.querySelector('td');
+cell.dispatchEvent(new w.MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+await new Promise((r) => setTimeout(r, 0));
+assert.equal(renderedView.contentDOM.querySelector('.cm-rendered-table'), null, 'click reveals the source');
+assert.equal(renderedView.state.selection.main.head, renderedDoc.indexOf('| 1 | 2 |') + 2, 'caret lands in the clicked cell');
+renderedView.destroy();
+
 
 console.log('table tests passed');

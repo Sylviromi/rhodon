@@ -50,6 +50,11 @@ main { flex:1; display:flex; flex-direction:column; min-width:0; }
 .cm-extlink { cursor:pointer; }
 .cm-table-head { font-weight:600; }
 .cm-table-delim { color:var(--muted); }
+.cm-table-widget { padding:4px 0; }
+.cm-rendered-table { border-collapse:collapse; margin:2px 0; font-size:0.95em; }
+.cm-rendered-table th, .cm-rendered-table td { border:1px solid var(--line); padding:4px 10px; }
+.cm-rendered-table th { background:var(--panel); font-weight:600; text-align:left; }
+.cm-rendered-table tbody tr:nth-child(even) { background:#1e2024; }
 .cm-emoji { font-family:"Noto Color Emoji", "Apple Color Emoji", "Segoe UI Emoji", sans-serif; font-size:1.05em; vertical-align:-1px; }
 .cm-task-box { appearance:none; -webkit-appearance:none; padding:0; width:15px; height:15px; margin:0 0 0 2px; border:1.5px solid #6b7280; border-radius:4px; background:transparent; cursor:pointer; vertical-align:-3px; }
 .cm-task-box:hover { border-color:var(--accent); }

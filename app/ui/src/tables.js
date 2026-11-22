@@ -1,8 +1,7 @@
 // GFM tables: styling for header/delimiter rows and Tab navigation between cells.
-import { ViewPlugin, Decoration, keymap } from '@codemirror/view';
-import { Prec } from '@codemirror/state';
+import { EditorView, Decoration, WidgetType, keymap } from '@codemirror/view';
+import { Prec, StateField } from '@codemirror/state';
 import { syntaxTree } from '@codemirror/language';
-import { treeCovers } from './markdown-syntax.js';
 
 function tableAt(tree, pos) {
   for (let n = tree.resolveInner(pos, 1); n; n = n.parent) if (n.name === 'Table') return n;
@@ -65,30 +64,150 @@ export function prevCell({ state, dispatch }) {
 
 const head = Decoration.mark({ class: 'cm-table-head' });
 const delim = Decoration.mark({ class: 'cm-table-delim' });
+const cellPrefix = /^[ \t]*(?:>[ \t]?[ \t]*)*/;
 
-export const tablePlugin = ViewPlugin.fromClass(class {
-  constructor(v) { this.decorations = this.build(v); }
-  update(u) {
-    const ready = treeCovers(u.state, u.view.viewport.to);
-    if (u.docChanged || u.viewportChanged || (ready && !this.ready)) this.decorations = this.build(u.view);
+function alignments(rows) {
+  return (rows[1] || []).map((cell) => {
+    const t = cell.text.trim();
+    const left = t.startsWith(':'), right = t.endsWith(':');
+    return left && right ? 'center' : right ? 'right' : 'left';
+  });
+}
+
+function parseTable(state, table) {
+  const lines = [];
+  for (let pos = table.from; ;) {
+    const line = state.doc.lineAt(pos);
+    lines.push(line);
+    if (line.to >= table.to) break;
+    pos = line.to + 1;
   }
-  build(v) {
-    this.ready = treeCovers(v.state, v.viewport.to);
-    if (!this.ready) return Decoration.none;
-    const tree = syntaxTree(v.state);
-    const r = [];
-    for (const { from, to } of v.visibleRanges) {
+  return lines.map((line) => {
+    const prefix = cellPrefix.exec(line.text)[0];
+    const content = line.text.slice(prefix.length);
+    const cells = [];
+    let start = 0;
+    const push = (end) => {
+      let a = start, b = end;
+      while (a < b && content[a] === ' ') a++;
+      while (b > a && content[b - 1] === ' ') b--;
+      cells.push({ text: content.slice(a, b), offset: line.from + prefix.length + a });
+      start = end + 1;
+    };
+    for (let i = 0; i < content.length; i++) {
+      if (content[i] === '\\' && content[i + 1] === '|') { i++; continue; }
+      if (content[i] === '|') push(i);
+    }
+    push(content.length);
+    if (cells.length && cells[0].text === '') cells.shift();
+    if (cells.length && cells[cells.length - 1].text === '') cells.pop();
+    return cells;
+  });
+}
+
+function inlineText(text) {
+  return text
+    .replace(/\\\|/g, '|')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/[*_~`]/g, '');
+}
+
+class TableWidget extends WidgetType {
+  constructor(from, rows, aligns) {
+    super();
+    this.from = from;
+    this.rows = rows;
+    this.aligns = aligns;
+    this.key = from + ':' + rows.map((r) => r.map((c) => c.text).join('|')).join('/') + ':' + aligns.join(',');
+  }
+  eq(other) { return other.key === this.key; }
+  toDOM(view) {
+    const wrap = document.createElement('div');
+    wrap.className = 'cm-table-widget';
+    const table = document.createElement('table');
+    table.className = 'cm-rendered-table';
+    const row = (cells, tag) => {
+      const tr = document.createElement('tr');
+      for (let i = 0; i < cells.length; i++) {
+        const cell = cells[i];
+        const el = document.createElement(tag);
+        el.textContent = inlineText(cell.text);
+        if (this.aligns[i]) el.style.textAlign = this.aligns[i];
+        el.addEventListener('mousedown', (e) => {
+          e.preventDefault();
+          view.dispatch({ selection: { anchor: cell.offset }, scrollIntoView: true });
+          view.focus();
+        });
+        tr.appendChild(el);
+      }
+      return tr;
+    };
+    const thead = document.createElement('thead');
+    thead.appendChild(row(this.rows[0] || [], 'th'));
+    const tbody = document.createElement('tbody');
+    for (const cells of this.rows.slice(2)) tbody.appendChild(row(cells, 'td'));
+    table.appendChild(thead);
+    table.appendChild(tbody);
+    wrap.appendChild(table);
+    return wrap;
+  }
+}
+
+function tableRanges(state) {
+  const tree = syntaxTree(state);
+  const tables = [];
+  tree.iterate({
+    enter: (ref) => {
+      if (ref.name !== 'Table') return;
+      const marks = [];
       tree.iterate({
-        from, to,
-        enter: (ref) => {
-          if (ref.name === 'TableHeader') r.push(head.range(ref.from, ref.to));
-          else if (ref.name === 'TableDelimiter') r.push(delim.range(ref.from, ref.to));
+        from: ref.from, to: ref.to,
+        enter: (sub) => {
+          if (sub.name === 'TableHeader' || sub.name === 'TableDelimiter') {
+            marks.push({ name: sub.name, from: sub.from, to: sub.to });
+          }
         },
       });
+      const rows = parseTable(state, ref.node);
+      tables.push({ from: ref.from, to: ref.to, rows, aligns: alignments(rows), marks });
+    },
+  });
+  return tables;
+}
+
+function tableDecorations(tables, state) {
+  const ranges = state.selection.ranges;
+  const r = [];
+  for (const t of tables) {
+    const active = ranges.some((s) => s.from <= t.to && s.to >= t.from);
+    if (active) {
+      for (const m of t.marks) r.push((m.name === 'TableHeader' ? head : delim).range(m.from, m.to));
+    } else if (t.rows.length >= 2) {
+      r.push(Decoration.replace({ block: true, widget: new TableWidget(t.from, t.rows, t.aligns) }).range(t.from, t.to));
     }
-    return Decoration.set(r, true);
   }
-}, { decorations: (p) => p.decorations });
+  return Decoration.set(r, true);
+}
+
+// A state field (not a view plugin) because CodeMirror only allows block
+// decorations to be provided by state fields. The cursor's table shows its
+// source; every other table is rendered.
+export const tableField = StateField.define({
+  create(state) {
+    const tables = tableRanges(state);
+    return { tables, decorations: tableDecorations(tables, state) };
+  },
+  update(value, tr) {
+    if (!tr.docChanged && syntaxTree(tr.state) === syntaxTree(tr.startState)) {
+      return { tables: value.tables, decorations: tableDecorations(value.tables, tr.state) };
+    }
+    const tables = tableRanges(tr.state);
+    return { tables, decorations: tableDecorations(tables, tr.state) };
+  },
+  provide: (f) => EditorView.decorations.from(f, (v) => v.decorations),
+});
 
 export const tableKeymap = Prec.highest(keymap.of([
   { key: 'Tab', run: nextCell },
