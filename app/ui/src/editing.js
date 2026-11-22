@@ -33,10 +33,41 @@ export function selectBlock({ state, dispatch }) {
   return true;
 }
 
+const listLineRe = /^((?:[ \t]*>[ \t]?)*)([ \t]*)([-*+]|\d+[.)])([ \t]+)/;
+
+// Shift-Tab on a list item: move it to the enclosing list level, keeping the
+// blockquote prefix. Non-list lines fall through to the default indentLess.
+export function outdentList({ state, dispatch }) {
+  const changes = [];
+  const seen = new Set();
+  for (const range of state.selection.ranges) {
+    const first = state.doc.lineAt(range.from).number;
+    const last = state.doc.lineAt(range.to).number;
+    for (let n = first; n <= last; n++) {
+      if (seen.has(n)) continue;
+      seen.add(n);
+      const line = state.doc.line(n);
+      const m = listLineRe.exec(line.text);
+      if (!m || m[2] === '') continue;
+      let target = '';
+      for (let k = n - 1; k >= 1; k--) {
+        const pm = listLineRe.exec(state.doc.line(k).text);
+        if (pm && pm[1] === m[1] && pm[2].length < m[2].length) { target = pm[2]; break; }
+      }
+      const from = line.from + m[1].length;
+      changes.push({ from, to: from + m[2].length, insert: target });
+    }
+  }
+  if (!changes.length) return false;
+  dispatch(state.update({ changes, userEvent: 'delete' }));
+  return true;
+}
+
 export const editingKeymap = Prec.high(keymap.of([
   { key: 'Alt-ArrowUp', run: moveLineUp },
   { key: 'Alt-ArrowDown', run: moveLineDown },
   { key: 'Shift-Alt-ArrowUp', run: copyLineUp },
   { key: 'Shift-Alt-ArrowDown', run: copyLineDown },
   { key: 'Mod-i', run: selectBlock },
+  { key: 'Shift-Tab', run: outdentList },
 ]));

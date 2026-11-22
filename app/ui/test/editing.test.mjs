@@ -81,4 +81,36 @@ const press = (view, key, mods = {}) => view.contentDOM.dispatchEvent(
   view.destroy();
 }
 
+// --- list outdent ---
+{
+  const view = make('  - [ ] a\n  - [ ] b', 4);
+  press(view, 'Tab', { shiftKey: true });
+  assert.equal(view.state.doc.toString(), '- [ ] a\n  - [ ] b', 'Shift-Tab outdents a list item');
+  view.destroy();
+}
+{
+  const view = make('  - [ ] parent\n    - [ ] child', 22);
+  press(view, 'Tab', { shiftKey: true });
+  assert.equal(view.state.doc.toString(), '  - [ ] parent\n  - [ ] child', 'aligns with the parent list');
+  view.destroy();
+}
+{
+  const view = make('>   - [ ] q', 7);
+  press(view, 'Tab', { shiftKey: true });
+  assert.equal(view.state.doc.toString(), '> - [ ] q', 'keeps the blockquote marker');
+  view.destroy();
+}
+{
+  const view = make('  - [ ] a\n  - [ ] b', 3, 14);
+  press(view, 'Tab', { shiftKey: true });
+  assert.equal(view.state.doc.toString(), '- [ ] a\n- [ ] b', 'a selected block outdents together');
+  view.destroy();
+}
+{
+  const view = make('  plain', 3);
+  press(view, 'Tab', { shiftKey: true });
+  assert.equal(view.state.doc.toString(), 'plain', 'non-list lines use the default outdent');
+  view.destroy();
+}
+
 console.log('editing tests passed');
