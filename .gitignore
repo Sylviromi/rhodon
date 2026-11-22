@@ -1,0 +1,6 @@
+target/
+node_modules/
+app/ui/dist/
+dist-bin/
+.claude/
+app/src-tauri/gen/
