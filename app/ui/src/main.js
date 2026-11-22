@@ -66,17 +66,6 @@ $('resizer').onpointerdown = (e) => {
 };
 $('resizer').ondblclick = () => { setSide(270); localStorage.setItem('sidebar', 270); };
 
-let glowFrame = 0;
-document.addEventListener('pointermove', (e) => {
-  const el = e.target.closest?.('button, .node, .hit, .ctx-item, .sw-item');
-  if (!el || glowFrame) return;
-  glowFrame = requestAnimationFrame(() => {
-    glowFrame = 0;
-    const r = el.getBoundingClientRect(), k = r.width / el.offsetWidth || 1;
-    el.style.setProperty('--mx', Math.round((e.clientX - r.left) / k) + 'px');
-    el.style.setProperty('--my', Math.round((e.clientY - r.top) / k) + 'px');
-  });
-});
 
 const LABELS = { small: 'Small', normal: 'Normal', large: 'Large', huge: 'Extra large' };
 const dark = matchMedia('(prefers-color-scheme: dark)');
@@ -181,7 +170,7 @@ function dragGhost(e, row) {
 }
 
 function renderTree() {
-  const el = $('tree'); el.innerHTML = '';
+  const el = $('tree'); const rows = [];
   for (const r of flatten(buildTree(), openFolders)) {
     const row = document.createElement('div');
     row.draggable = true;
@@ -201,8 +190,11 @@ function renderTree() {
       row.ondragstart = (e) => { drag = { file: f }; e.dataTransfer.effectAllowed = 'move'; dragGhost(e, row); e.dataTransfer.setData('text/plain', f.path); };
       dropTarget(row, r.dir);
     }
-    el.appendChild(row);
+    rows.push(row);
   }
+  const sig = rows.map((x) => x.className + x.style.cssText + x.innerHTML).join('\n');
+  if (el._sig === sig) return;
+  el._sig = sig; el.replaceChildren(...rows);
 }
 
 function dropTarget(el, destDir) {
@@ -366,8 +358,7 @@ let previewOn = false;
 function renderPreview(doc) {
   if (!previewOn) return;
   const text = doc ? doc.toString() : cur?.view?.state.doc.toString() ?? '';
-  const withWiki = text.replace(/\[\[([^\]|#]+)(?:[^\]]*?)(?:\|([^\]]+))?\]\]/g, (_, n, a) => `<a data-wiki="${esc(n.trim())}">${esc((a || n).trim())}</a>`);
-  $('preview').innerHTML = '<div class="md">' + marked.parse(withWiki) + '</div>';
+  $('preview').innerHTML = '<div class="md">' + marked.parse(text) + '</div>';
 }
 $('preview').onclick = (e) => {
   const a = e.target.closest('a'); if (!a) return;

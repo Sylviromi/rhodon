@@ -130,9 +130,6 @@ input.switch:focus-visible { outline:2px solid var(--accent); outline-offset:2px
 #resizer:hover::after, #resizer.drag::after { background:var(--accent); left:1px; width:3px; }
 html[data-on=dark] .cm-task-box:checked { background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='%23fff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
 .seg { flex-wrap:wrap; justify-content:flex-end; }
-button, .node, .hit, .ctx-item, .sw-item { --mx:50%; --my:50%; transition:background-color .12s, color .12s; }
-button:hover, .node:hover, .hit:hover, .ctx-item:hover, .sw-item:hover { background-image:radial-gradient(circle 130px at var(--mx) var(--my), var(--glow), transparent 85%); }
-button:active, .node:active, .hit:active, .ctx-item:active, .sw-item:active { background-image:radial-gradient(circle 160px at var(--mx) var(--my), var(--glow), var(--glow)); }
 #modal-card:has(.set-split) { width:min(940px, 94vw); height:min(640px, 88vh); max-height:none; padding:0; overflow:hidden; }
 .set-split { display:flex; height:100%; }
 .set-left { flex:1.1; min-width:0; overflow:auto; padding:18px 22px 22px; }
@@ -159,3 +156,6 @@ button:active, .node:active, .hit:active, .ctx-item:active, .sw-item:active { ba
 #modal.closing { animation:fade-out .13s ease-in forwards; pointer-events:none; }
 #preview:not([hidden]), #editor:not([hidden]) { animation:fade-in .15s ease-out; }
 @media (prefers-reduced-motion: reduce) { * { animation:none !important; transition:none !important; } }
+#preview a.wikilink { text-decoration:none; border-bottom:1px dashed var(--accent); }
+button:hover, .node:hover, .hit:hover, .ctx-item:hover, .sw-item:hover { background-image:linear-gradient(var(--glow), var(--glow)); }
+button:active, .node:active, .hit:active, .ctx-item:active, .sw-item:active { background-image:linear-gradient(var(--glow), var(--glow)), linear-gradient(var(--glow), var(--glow)); }
