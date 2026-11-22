@@ -15,6 +15,7 @@ import { externalLinkExtensions } from './external-links.js';
 import { emojiPlugin } from './emoji.js';
 import { editingKeymap } from './editing.js';
 import { tableField, tableKeymap } from './tables.js';
+import { markdownBrackets, markdownPairing } from './pairing.js';
 import { autocompletion, closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
 import { wikiCompletion } from './completions.js';
 import { loadSettings, saveSettings, countWords, spellcheckAttrs } from './settings.js';
@@ -329,7 +330,7 @@ async function openFile(id) {
       extensions: [
         keymap.of([...closeBracketsKeymap, ...yUndoManagerKeymap, ...defaultKeymap, indentWithTab]),
         drawSelection(), EditorView.lineWrapping, markdownSupport, syntaxHighlighting(hl),
-        closeBrackets(), autocompletion({ override: [wikiComplete] }),
+        closeBrackets(), markdownBrackets, markdownPairing, autocompletion({ override: [wikiComplete] }),
         wikiPlugin, wikiClick, tagPlugin, tagClick, extLinkPlugin, extLinkClick, emojiPlugin, taskPlugin, taskKeymap, editingKeymap, tableField, tableKeymap,
         spellCompartment.of(EditorView.contentAttributes.of(spellcheckAttrs(settings.spellcheck))),
         EditorView.updateListener.of((u) => { if (u.docChanged) renderCount(u.state.doc); }),
