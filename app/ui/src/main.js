@@ -54,8 +54,10 @@ const confirmBox = (msg) => new Promise((res) => {
 
 // ---------- welcome ----------
 let joinMode = false;
-async function showWelcome() {
+async function showWelcome(canGoBack = false) {
   $('app').hidden = true; $('welcome').hidden = false;
+  $('w-back').hidden = !canGoBack;
+  $('w-back').onclick = () => location.reload();
   $('w-path').value = await inv('default_dir');
   $('tab-create').onclick = () => setMode(false);
   $('tab-join').onclick = () => setMode(true);
@@ -67,7 +69,7 @@ async function showWelcome() {
       const main = $('w-path').value.trim(), name = $('w-name').value.trim();
       if (joinMode) await inv('join_vault', { main, name, invite: $('w-invite').value.trim() });
       else await inv('create_vault', { main, name });
-      await showApp();
+      location.reload();
     } catch (e) { $('w-err').textContent = String(e); }
   };
 }
@@ -362,6 +364,17 @@ document.addEventListener('keydown', (e) => {
 
 // ---------- invite / settings ----------
 $('new').onclick = () => newFile();
+$('btn-vaults').onclick = async () => {
+  const vs = await inv('list_vaults');
+  modal(`<h3>Vaults</h3>${vs.map((v, i) => `<button class="vault-row${v.active ? ' primary' : ''}" data-i="${i}" title="${esc(v.path)}">${esc(v.name || v.path)}</button>`).join('')}<div class="row" style="margin-top:12px;justify-content:flex-end"><button id="v-new">New or join vault…</button></div>`, (close) => {
+    document.querySelectorAll('.vault-row').forEach((b) => b.onclick = async () => {
+      const v = vs[b.dataset.i];
+      if (!v.active) await inv('switch_vault', { path: v.path });
+      location.reload();
+    });
+    $('v-new').onclick = () => { close(); showWelcome(true); };
+  });
+};
 $('btn-invite').onclick = async () => {
   const code = await inv('invite');
   modal(`<h3>Invite</h3><p class="muted">Whoever has this can read and edit the whole vault. Send it over a private channel (it contains the encryption key).</p><div class="invite-box">${esc(code)}</div><div class="row" style="margin-top:12px;justify-content:flex-end"><button id="copy">Copy</button></div>`, () => {

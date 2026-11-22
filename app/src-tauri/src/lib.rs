@@ -15,6 +15,7 @@ struct AppState {
 struct Handle {
     v: Shared,
     cmds: UnboundedSender<Cmd>,
+    tasks: Vec<tauri::async_runtime::JoinHandle<()>>,
 }
 
 type R<T> = Result<T, String>;
@@ -28,6 +29,26 @@ fn last_vault_file(app: &AppHandle) -> Option<PathBuf> {
     Some(d.join("last_vault"))
 }
 
+fn vaults_file(app: &AppHandle) -> Option<PathBuf> {
+    Some(last_vault_file(app)?.with_file_name("vaults"))
+}
+
+fn known_vaults(app: &AppHandle) -> Vec<String> {
+    let s = vaults_file(app).and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
+    s.lines().filter(|l| !l.is_empty() && Path::new(l).join(".rhodon/meta.json").exists()).map(String::from).collect()
+}
+
+fn remember_vault(app: &AppHandle, path: &Path) {
+    let mut all = known_vaults(app);
+    let p = path.to_string_lossy().to_string();
+    if !all.contains(&p) {
+        all.push(p);
+        if let Some(f) = vaults_file(app) {
+            let _ = std::fs::write(f, all.join("\n"));
+        }
+    }
+}
+
 async fn start(app: &AppHandle, st: &AppState, mut vault: Vault) -> R<()> {
     let mut changes = vault.take_changes().ok_or("vault already started")?;
     vault.set_server(Some(rhodon_core::SERVER.into()), Some(rhodon_core::SECRET.into())).map_err(e)?;
@@ -36,24 +57,25 @@ async fn start(app: &AppHandle, st: &AppState, mut vault: Vault) -> R<()> {
     let v = vault.shared();
     let (cmds, crx) = unbounded_channel::<Cmd>();
 
+    let mut tasks = vec![];
     let a = app.clone();
-    tauri::async_runtime::spawn(async move {
+    tasks.push(tauri::async_runtime::spawn(async move {
         while let Some((id, u)) = changes.recv().await {
             let _ = a.emit("doc-update", json!({ "id": id, "update": B64.encode(u) }));
         }
-    });
+    }));
     let lv = v.clone();
     let lc = cmds.clone();
-    tauri::async_runtime::spawn(async move {
+    tasks.push(tauri::async_runtime::spawn(async move {
         if let Err(err) = local(lv, lc).await {
             eprintln!("local engine stopped: {err:#}");
         }
-    });
+    }));
     if has_server {
         let (etx, mut erx) = unbounded_channel::<Event>();
-        tauri::async_runtime::spawn(run_sync(v.clone(), etx, crx));
+        tasks.push(tauri::async_runtime::spawn(run_sync(v.clone(), etx, crx)));
         let a = app.clone();
-        tauri::async_runtime::spawn(async move {
+        tasks.push(tauri::async_runtime::spawn(async move {
             while let Some(ev) = erx.recv().await {
                 let payload = match ev {
                     Event::Online => json!({ "state": "online" }),
@@ -66,12 +88,16 @@ async fn start(app: &AppHandle, st: &AppState, mut vault: Vault) -> R<()> {
                 *a.state::<AppState>().net.lock().unwrap() = Some(payload.clone());
                 let _ = a.emit("net", payload);
             }
-        });
+        }));
     }
     if let Some(f) = last_vault_file(app) {
         let _ = std::fs::write(f, path.to_string_lossy().as_bytes());
     }
-    *st.h.lock().await = Some(Handle { v, cmds });
+    remember_vault(app, &path);
+    *st.net.lock().unwrap() = None;
+    if let Some(old) = st.h.lock().await.replace(Handle { v, cmds, tasks }) {
+        old.tasks.iter().for_each(|t| t.abort());
+    }
     Ok(())
 }
 
@@ -100,6 +126,20 @@ async fn app_state(app: AppHandle, st: State<'_, AppState>) -> R<serde_json::Val
     }
     let info = with_vault(&st, |v, _| Ok(Info { path: v.dir.to_string_lossy().into(), id: v.meta.vault_id.clone(), server: v.meta.server.clone() })).await.ok();
     Ok(json!({ "vault": info }))
+}
+
+#[tauri::command]
+async fn list_vaults(app: AppHandle, st: State<'_, AppState>) -> R<Vec<serde_json::Value>> {
+    let cur = with_vault(&st, |v, _| Ok(v.dir.to_string_lossy().to_string())).await.ok();
+    Ok(known_vaults(&app).into_iter().map(|p| json!({ "name": Path::new(&p).file_name().map(|n| n.to_string_lossy().to_string()), "active": cur.as_deref() == Some(p.as_str()), "path": p })).collect())
+}
+
+#[tauri::command]
+async fn switch_vault(app: AppHandle, st: State<'_, AppState>, path: String) -> R<()> {
+    if !known_vaults(&app).contains(&path) {
+        return Err("unknown vault".into());
+    }
+    start(&app, &st, Vault::open(Path::new(&path)).map_err(e)?).await
 }
 
 #[tauri::command]
@@ -303,7 +343,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
-            app_state, net_state, default_dir, invite_name, create_vault, join_vault, list_files, open_doc, doc_update, aware_update, create_file, rename_file, delete_file, create_dir, rename_dir, delete_dir, list_dirs, search, invite, debug_log
+            app_state, net_state, default_dir, invite_name, list_vaults, switch_vault, create_vault, join_vault, list_files, open_doc, doc_update, aware_update, create_file, rename_file, delete_file, create_dir, rename_dir, delete_dir, list_dirs, search, invite, debug_log
         ])
         .build(tauri::generate_context!())
         .expect("error building app")
