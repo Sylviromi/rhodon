@@ -17,9 +17,10 @@ pub struct Meta {
     pub vault_key: String,
     pub epoch: u8,
     pub device_key: String,
+    #[serde(skip)]
     pub server: Option<String>,
     pub join_token: Option<String>,
-    #[serde(default)]
+    #[serde(skip)]
     pub server_secret: Option<String>,
     pub last_seq: u64,
     pub pushed: BTreeMap<String, String>,

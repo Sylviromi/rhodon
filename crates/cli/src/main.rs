@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 const USAGE: &str = "rhodon <command>
   init <dir> [--server wss://host] [--server-secret S]   create a vault (server optional: works fully offline)
+  The server is never stored in the vault: set RHODON_SERVER (and RHODON_SERVER_SECRET) for every command that syncs.
   invite <dir>                           print the invite for a 2nd person/device (contains the vault key!)
   join <dir> <invite>                    join an existing vault into <dir>
   scan <dir>                             fold on-disk edits into the vault without a server
@@ -24,7 +25,7 @@ async fn main() -> Result<()> {
             v.scan_disk()?;
             println!("vault {} created", v.meta.vault_id);
         }
-        Some("invite") => println!("{}", Vault::open(&dir()?)?.invite()?),
+        Some("invite") => println!("{}", open(&dir()?)?.invite()?),
         Some("join") => {
             let Some(inv) = a.get(2) else { bail!("missing invite") };
             let v = Vault::join(&dir()?, inv)?.shared();
@@ -32,16 +33,16 @@ async fn main() -> Result<()> {
             println!("joined vault {}", v.lock().await.meta.vault_id);
         }
         Some("scan") => {
-            let mut v = Vault::open(&dir()?)?;
+            let mut v = open(&dir()?)?;
             println!("changed: {:?}", v.scan_disk()?);
         }
         Some("sync") => {
-            let v = Vault::open(&dir()?)?.shared();
+            let v = open(&dir()?)?.shared();
             sync(&v, if a.iter().any(|x| x == "--once") { Mode::Once } else { Mode::Live }, &log).await?;
         }
-        Some("compact") => sync(&Vault::open(&dir()?)?.shared(), Mode::Compact, &log).await?,
+        Some("compact") => sync(&open(&dir()?)?.shared(), Mode::Compact, &log).await?,
         Some("status") => {
-            let mut v = Vault::open(&dir()?)?;
+            let mut v = open(&dir()?)?;
             let unpushed = v.pending()?.len();
             println!("vault   {}\nserver  {}\nlast_seq {}\nunpushed docs {}", v.meta.vault_id, v.meta.server.as_deref().unwrap_or("(none, local only)"), v.meta.last_seq, unpushed);
             for (id, path) in v.entries() {
@@ -51,4 +52,12 @@ async fn main() -> Result<()> {
         _ => println!("{USAGE}"),
     }
     Ok(())
+}
+
+fn open(dir: &std::path::Path) -> anyhow::Result<Vault> {
+    let mut v = Vault::open(dir)?;
+    if let Ok(s) = std::env::var("RHODON_SERVER") {
+        v.set_server(Some(s), std::env::var("RHODON_SERVER_SECRET").ok())?;
+    }
+    Ok(v)
 }
