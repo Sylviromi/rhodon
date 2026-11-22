@@ -8,7 +8,8 @@ import { tags as t } from '@lezer/highlight';
 import { defaultKeymap, indentWithTab } from '@codemirror/commands';
 import { yCollab, yUndoManagerKeymap } from 'y-codemirror.next';
 import { taskPlugin, taskKeymap } from './tasks.js';
-import { wikiLinkExtensions } from './wikilinks.js';
+import { wikiLinkExtensions, parseWikiLink } from './wikilinks.js';
+import { headingPosition } from './headings.js';
 import { tagExtensions } from './tags.js';
 import { externalLinkExtensions } from './external-links.js';
 
@@ -237,13 +238,25 @@ const hl = HighlightStyle.define([
 ]);
 
 async function followWikilink(name) {
-  const target = name.split('|')[0].trim();
-  if (!target) return;
-  const key = target.toLowerCase();
-  const f = files.find((x) => baseName(x.path).toLowerCase() === key || x.path.toLowerCase() === key + '.md');
-  if (f) return openFile(f.id);
-  const id = await inv('create_file', { path: target });
-  await refreshFiles(); openFile(id);
+  const { note, section } = parseWikiLink(name);
+  if (note) {
+    const key = note.toLowerCase();
+    const f = files.find((x) => baseName(x.path).toLowerCase() === key || x.path.toLowerCase() === key + '.md');
+    if (f) await openFile(f.id);
+    else {
+      const id = await inv('create_file', { path: note });
+      await refreshFiles();
+      await openFile(id);
+    }
+  }
+  const view = cur?.view;
+  if (section && view) {
+    const pos = headingPosition(view.state, section);
+    if (pos != null) {
+      view.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: 'center' }) });
+      view.focus();
+    }
+  }
 }
 
 const [wikiPlugin, wikiClick] = wikiLinkExtensions(followWikilink);

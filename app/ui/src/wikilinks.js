@@ -6,8 +6,18 @@ import { inCodeAt, inCodeNode, treeCovers } from './markdown-syntax.js';
 
 export const wikiRe = /\[\[([^\]\n]+)\]\]/g;
 
-// "note#section|alias" -> "note#section"; an empty target is not a link.
-const targetOf = (raw) => raw.split('|')[0].trim();
+// "note#section|alias" -> { note, section, alias }. A link can have a section
+// without a note ([[#heading]]) to mean the current note.
+export function parseWikiLink(raw) {
+  const [head, ...alias] = raw.split('|');
+  const [note, ...section] = head.split('#');
+  return { note: note.trim(), section: section.join('#').trim(), alias: alias.join('|').trim() };
+}
+
+const hasTarget = (raw) => {
+  const { note, section } = parseWikiLink(raw);
+  return note !== '' || section !== '';
+};
 
 function escapedAt(state, pos) {
   const before = state.doc.sliceString(Math.max(0, pos - 32), pos);
@@ -22,7 +32,7 @@ export function wikiLinkAt(state, pos) {
   for (const m of line.text.matchAll(wikiRe)) {
     const from = line.from + m.index, to = from + m[0].length;
     if (pos < from || pos > to) continue;
-    if (!targetOf(m[1])) return null;
+    if (!hasTarget(m[1])) return null;
     if (escapedAt(state, from) || inCodeAt(state, from)) return null;
     return { from, to, name: m[1] };
   }
@@ -45,7 +55,7 @@ export function wikiLinkExtensions(follow) {
         const text = v.state.doc.sliceString(from, to);
         for (const m of text.matchAll(wikiRe)) {
           const start = from + m.index;
-          if (!targetOf(m[1])) continue;
+          if (!hasTarget(m[1])) continue;
           if (escapedAt(v.state, start)) continue;
           if (tree && inCodeNode(tree, start)) continue;
           r.push(deco.range(start, start + m[0].length));

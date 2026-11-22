@@ -17,7 +17,7 @@ const { EditorView } = await import('@codemirror/view');
 const { EditorState } = await import('@codemirror/state');
 const { markdown } = await import('@codemirror/lang-markdown');
 const { forceParsing } = await import('@codemirror/language');
-const { wikiLinkAt, wikiLinkExtensions } = await import('../src/wikilinks.js');
+const { wikiLinkAt, wikiLinkExtensions, parseWikiLink } = await import('../src/wikilinks.js');
 
 const doc = [
   '[[one]] and [[two|alias]]',
@@ -32,6 +32,7 @@ const doc = [
   '\\[[escaped]]',
   '',
   '> [[quoted]]',
+  '[[#heading]]',
 ].join('\n');
 
 const [wikiPlugin, wikiClick] = wikiLinkExtensions(() => {});
@@ -47,6 +48,7 @@ const nameAt = (needle) => wikiLinkAt(view.state, at(needle))?.name ?? null;
 assert.equal(nameAt('[[one]]'), 'one');
 assert.equal(nameAt('[[two|alias]]'), 'two|alias');
 assert.equal(nameAt('[[quoted]]'), 'quoted', 'wiki links work in blockquotes');
+assert.equal(nameAt('[[#heading]]'), '#heading', 'section-only links are valid');
 assert.equal(nameAt('[[inline]]'), null, 'inline code is not a link');
 assert.equal(nameAt('[[fenced]]'), null, 'fenced code is not a link');
 assert.equal(nameAt('[[escaped]]'), null, 'escaped brackets are not a link');
@@ -58,6 +60,7 @@ const marked = [...view.contentDOM.querySelectorAll('.cm-wikilink')].map((e) => 
 assert.ok(marked.includes('[[one]]'), 'plain wiki link rendered');
 assert.ok(marked.includes('[[two|alias]]'), 'aliased wiki link rendered');
 assert.ok(marked.includes('[[quoted]]'), 'blockquoted wiki link rendered');
+assert.ok(marked.includes('[[#heading]]'), 'section-only link rendered');
 assert.ok(!marked.includes('[[inline]]'), 'inline code not rendered');
 assert.ok(!marked.includes('[[fenced]]'), 'fenced code not rendered');
 assert.ok(!marked.includes('[[escaped]]'), 'escaped link not rendered');
@@ -65,5 +68,10 @@ assert.ok(!marked.includes('[[ ]]'), 'empty target not rendered');
 assert.ok(!marked.includes('[[|alias]]'), 'alias-only link not rendered');
 assert.equal(view.state.doc.toString(), doc, 'source text untouched');
 view.destroy();
+
+// --- link parts ---
+assert.deepEqual(parseWikiLink('note#Head One|Alias'), { note: 'note', section: 'Head One', alias: 'Alias' });
+assert.deepEqual(parseWikiLink('#Only Section'), { note: '', section: 'Only Section', alias: '' });
+assert.deepEqual(parseWikiLink('note'), { note: 'note', section: '', alias: '' });
 
 console.log('wiki link tests passed');

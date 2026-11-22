@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "test": "node test/tasks.test.mjs && node test/wikilinks.test.mjs && node test/tags.test.mjs && node test/external-links.test.mjs"
+    "test": "node test/tasks.test.mjs && node test/wikilinks.test.mjs && node test/tags.test.mjs && node test/external-links.test.mjs && node test/headings.test.mjs"
   },
   "dependencies": {
     "@codemirror/commands": "^6",
