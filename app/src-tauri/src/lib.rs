@@ -30,7 +30,7 @@ fn last_vault_file(app: &AppHandle) -> Option<PathBuf> {
 
 async fn start(app: &AppHandle, st: &AppState, mut vault: Vault) -> R<()> {
     let mut changes = vault.take_changes().ok_or("vault already started")?;
-    vault.set_server(Some(SERVER.into()), Some(SECRET.into())).map_err(e)?;
+    vault.set_server(Some(rhodon_core::SERVER.into()), Some(rhodon_core::SECRET.into())).map_err(e)?;
     let has_server = vault.meta.server.is_some();
     let path = vault.dir.clone();
     let v = vault.shared();
@@ -107,9 +107,6 @@ fn net_state(st: State<'_, AppState>) -> Option<serde_json::Value> {
     st.net.lock().unwrap().clone()
 }
 
-const SERVER: &str = "ws://144.225.242.173:7421";
-const SECRET: &str = "e4fea112a525760bd0ecf2d277e45eb9d992c1cec2058995";
-
 #[tauri::command]
 fn default_dir(app: AppHandle) -> String {
     app.path().home_dir().map(|h| h.join("Rhodon")).unwrap_or_default().to_string_lossy().into()
@@ -118,7 +115,7 @@ fn default_dir(app: AppHandle) -> String {
 #[tauri::command]
 async fn create_vault(app: AppHandle, st: State<'_, AppState>, path: String) -> R<()> {
     std::fs::create_dir_all(&path).map_err(e)?;
-    let mut v = Vault::create(Path::new(&path), Some(SERVER.into()), Some(SECRET.into())).map_err(e)?;
+    let mut v = Vault::create(Path::new(&path), Some(rhodon_core::SERVER.into()), Some(rhodon_core::SECRET.into())).map_err(e)?;
     v.scan_disk().map_err(e)?;
     start(&app, &st, v).await
 }
