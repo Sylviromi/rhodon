@@ -34,6 +34,17 @@ struct Invite {
     t: Option<String>,
     s: Option<String>,
     e: u8,
+    #[serde(default)]
+    n: Option<String>,
+}
+
+fn parse_invite(invite: &str) -> Result<Invite> {
+    let raw = invite.strip_prefix("rhodon1:").context("not a rhodon invite")?;
+    Ok(serde_json::from_slice(&B64U.decode(raw)?)?)
+}
+
+pub fn invite_name(invite: &str) -> Option<String> {
+    parse_invite(invite).ok()?.n
 }
 
 // pushed/sv_hex hold a yrs Snapshot (state vector + delete set): deletions don't move the state vector alone.
@@ -166,8 +177,7 @@ impl Vault {
     }
 
     pub fn join(dir: &Path, invite: &str) -> Result<Self> {
-        let raw = invite.strip_prefix("rhodon1:").context("not a rhodon invite")?;
-        let i: Invite = serde_json::from_slice(&B64U.decode(raw)?)?;
+        let i = parse_invite(invite)?;
         let key: Key = hex::decode(i.k)?.try_into().map_err(|_| anyhow::anyhow!("bad key"))?;
         Self::fresh(dir, i.v, &key, i.e, i.s, i.t)
     }
@@ -234,6 +244,7 @@ impl Vault {
             t: self.meta.join_token.clone(),
             s: self.meta.server.clone(),
             e: self.meta.epoch,
+            n: self.dir.file_name().map(|n| n.to_string_lossy().into()),
         };
         Ok(format!("rhodon1:{}", B64U.encode(serde_json::to_vec(&i)?)))
     }
