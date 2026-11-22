@@ -3,28 +3,13 @@
 // disk (and the CRDT) is unchanged by the rendering.
 import { ViewPlugin, Decoration, WidgetType, keymap } from '@codemirror/view';
 import { Prec } from '@codemirror/state';
-import { syntaxTree, syntaxTreeAvailable } from '@codemirror/language';
+import { syntaxTree } from '@codemirror/language';
+import { inCodeAt, inCodeNode, treeCovers } from './markdown-syntax.js';
 
 // A task item: list marker, then [ ], [] or [x] (case-insensitive), then a space or EOL.
 const taskRe = /^([ \t]*(?:[-*+]|\d+[.)])[ \t]+)\[([ xX]?)\](?=[ \t]|$)/;
 const bulletRe = /^([ \t]*)(?:[-*+]|\d+[.)])([ \t]+)/;
 const bareRe = /^([ \t]*)\[([ xX]?)\](?=[ \t]|$)/;
-
-const codeNodes = new Set(['FencedCode', 'CodeBlock', 'CodeText']);
-
-// The parser only covers the viewport (or a bit beyond it); when it hasn't
-// caught up yet the plugin renders without the code-block check and rebuilds
-// once the parse worker dispatches the finished tree.
-function inCode(tree, pos) {
-  for (let n = tree.resolveInner(pos, 1); n; n = n.parent) if (codeNodes.has(n.name)) return true;
-  return false;
-}
-
-// For commands: only skip when the tree actually reaches the position,
-// mirroring the plugin's fallback for documents the parser hasn't caught up with.
-function inCodeAt(state, pos) {
-  return syntaxTreeAvailable(state, pos + 1) && inCode(syntaxTree(state), pos);
-}
 
 export function taskInfo(line) {
   const m = taskRe.exec(line.text);
@@ -76,14 +61,14 @@ class TaskWidget extends WidgetType {
 export const taskPlugin = ViewPlugin.fromClass(class {
   constructor(v) { this.decorations = this.build(v); }
   update(u) {
-    const codeAware = syntaxTreeAvailable(u.state, u.view.viewport.to);
+    const codeAware = treeCovers(u.state, u.view.viewport.to);
     if (u.docChanged || u.viewportChanged || (codeAware && !this.codeAware)) {
       this.codeAware = codeAware;
       this.decorations = this.build(u.view);
     }
   }
   build(v) {
-    this.codeAware = syntaxTreeAvailable(v.state, v.viewport.to);
+    this.codeAware = treeCovers(v.state, v.viewport.to);
     const tree = this.codeAware ? syntaxTree(v.state) : null;
     const r = [];
     const { doc } = v.state;
@@ -92,7 +77,7 @@ export const taskPlugin = ViewPlugin.fromClass(class {
       for (;;) {
         const line = doc.lineAt(pos);
         const t = taskInfo(line);
-        if (t && !(tree && inCode(tree, t.boxFrom))) {
+        if (t && !(tree && inCodeNode(tree, t.boxFrom))) {
           if (t.checked) {
             r.push(Decoration.line({ class: 'cm-task-done' }).range(line.from));
             const bodyFrom = t.boxTo + 1;

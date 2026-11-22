@@ -1,6 +1,6 @@
 import * as Y from 'yjs';
 import { Awareness, encodeAwarenessUpdate, applyAwarenessUpdate } from 'y-protocols/awareness';
-import { EditorView, keymap, ViewPlugin, Decoration, drawSelection } from '@codemirror/view';
+import { EditorView, keymap, drawSelection } from '@codemirror/view';
 import { EditorState } from '@codemirror/state';
 import { markdown } from '@codemirror/lang-markdown';
 import { syntaxHighlighting, HighlightStyle } from '@codemirror/language';
@@ -8,6 +8,7 @@ import { tags as t } from '@lezer/highlight';
 import { defaultKeymap, indentWithTab } from '@codemirror/commands';
 import { yCollab, yUndoManagerKeymap } from 'y-codemirror.next';
 import { taskPlugin, taskKeymap } from './tasks.js';
+import { wikiLinkExtensions } from './wikilinks.js';
 
 const T = window.__TAURI__;
 const inv = (cmd, args) => T.core.invoke(cmd, args);
@@ -233,21 +234,6 @@ const hl = HighlightStyle.define([
   { tag: [t.processingInstruction, t.meta, t.quote], color: '#8b909a' },
 ]);
 
-const wikiRe = /\[\[([^\]\n]+)\]\]/g;
-const wikiDeco = Decoration.mark({ class: 'cm-wikilink' });
-const wikiPlugin = ViewPlugin.fromClass(class {
-  constructor(v) { this.decorations = this.build(v); }
-  update(u) { if (u.docChanged || u.viewportChanged) this.decorations = this.build(u.view); }
-  build(v) {
-    const r = [];
-    for (const { from, to } of v.visibleRanges) {
-      const text = v.state.doc.sliceString(from, to);
-      for (const m of text.matchAll(wikiRe)) r.push(wikiDeco.range(from + m.index, from + m.index + m[0].length));
-    }
-    return Decoration.set(r, true);
-  }
-}, { decorations: (p) => p.decorations });
-
 async function followWikilink(name) {
   const key = name.split('|')[0].trim().toLowerCase();
   const f = files.find((x) => baseName(x.path).toLowerCase() === key || x.path.toLowerCase() === key + '.md');
@@ -256,19 +242,7 @@ async function followWikilink(name) {
   await refreshFiles(); openFile(id);
 }
 
-const wikiClick = EditorView.domEventHandlers({
-  mousedown(e, view) {
-    if (!(e.ctrlKey || e.metaKey)) return false;
-    const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
-    if (pos == null) return false;
-    const line = view.state.doc.lineAt(pos);
-    for (const m of line.text.matchAll(wikiRe)) {
-      const s = line.from + m.index, en = s + m[0].length;
-      if (pos >= s && pos <= en) { followWikilink(m[1]); return true; }
-    }
-    return false;
-  },
-});
+const [wikiPlugin, wikiClick] = wikiLinkExtensions(followWikilink);
 
 function closeCurrent(msg) {
   if (!cur) return;
