@@ -9,6 +9,7 @@ import { defaultKeymap, indentWithTab } from '@codemirror/commands';
 import { yCollab, yUndoManagerKeymap } from 'y-codemirror.next';
 import { taskPlugin, taskKeymap } from './tasks.js';
 import { wikiLinkExtensions } from './wikilinks.js';
+import { tagExtensions } from './tags.js';
 
 const T = window.__TAURI__;
 const inv = (cmd, args) => T.core.invoke(cmd, args);
@@ -245,6 +246,11 @@ async function followWikilink(name) {
 }
 
 const [wikiPlugin, wikiClick] = wikiLinkExtensions(followWikilink);
+const [tagPlugin, tagClick] = tagExtensions((name) => {
+  $('q').value = '#' + name;
+  $('q').oninput();
+  $('q').focus();
+});
 
 function closeCurrent(msg) {
   if (!cur) return;
@@ -282,7 +288,7 @@ async function openFile(id) {
       extensions: [
         keymap.of([...yUndoManagerKeymap, ...defaultKeymap, indentWithTab]),
         drawSelection(), EditorView.lineWrapping, markdown(), syntaxHighlighting(hl),
-        wikiPlugin, wikiClick, taskPlugin, taskKeymap,
+        wikiPlugin, wikiClick, tagPlugin, tagClick, taskPlugin, taskKeymap,
         yCollab(ytext, awareness, { undoManager: undo }),
       ],
     }),
