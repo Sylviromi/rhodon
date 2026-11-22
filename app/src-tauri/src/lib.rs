@@ -106,15 +106,18 @@ fn net_state(st: State<'_, AppState>) -> Option<serde_json::Value> {
     st.net.lock().unwrap().clone()
 }
 
+const SERVER: &str = "ws://144.225.242.173:7421";
+const SECRET: &str = "e4fea112a525760bd0ecf2d277e45eb9d992c1cec2058995";
+
 #[tauri::command]
 fn default_dir(app: AppHandle) -> String {
     app.path().home_dir().map(|h| h.join("Rhodon")).unwrap_or_default().to_string_lossy().into()
 }
 
 #[tauri::command]
-async fn create_vault(app: AppHandle, st: State<'_, AppState>, path: String, server: Option<String>, secret: Option<String>) -> R<()> {
+async fn create_vault(app: AppHandle, st: State<'_, AppState>, path: String) -> R<()> {
     std::fs::create_dir_all(&path).map_err(e)?;
-    let mut v = Vault::create(Path::new(&path), server, secret).map_err(e)?;
+    let mut v = Vault::create(Path::new(&path), Some(SERVER.into()), Some(SECRET.into())).map_err(e)?;
     v.scan_disk().map_err(e)?;
     start(&app, &st, v).await
 }
@@ -203,11 +206,6 @@ async fn invite(st: State<'_, AppState>) -> R<String> {
     with_vault(&st, |v, _| v.invite()).await
 }
 
-#[tauri::command]
-async fn set_server(st: State<'_, AppState>, server: Option<String>, secret: Option<String>) -> R<()> {
-    with_vault(&st, |v, _| v.set_server(server, secret)).await
-}
-
 #[cfg(debug_assertions)]
 #[tauri::command]
 fn debug_log(app: AppHandle, msg: String) {
@@ -252,7 +250,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
-            app_state, net_state, default_dir, create_vault, join_vault, list_files, open_doc, doc_update, aware_update, create_file, rename_file, delete_file, search, invite, set_server, debug_log
+            app_state, net_state, default_dir, create_vault, join_vault, list_files, open_doc, doc_update, aware_update, create_file, rename_file, delete_file, search, invite, debug_log
         ])
         .build(tauri::generate_context!())
         .expect("error building app")

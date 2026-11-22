@@ -65,7 +65,7 @@ async function showWelcome() {
     try {
       const path = $('w-path').value.trim();
       if (joinMode) await inv('join_vault', { path, invite: $('w-invite').value.trim() });
-      else await inv('create_vault', { path, server: $('w-server').value.trim() || null, secret: $('w-secret').value || null });
+      else await inv('create_vault', { path });
       await showApp();
     } catch (e) { $('w-err').textContent = String(e); }
   };
@@ -73,7 +73,7 @@ async function showWelcome() {
 function setMode(j) {
   joinMode = j;
   $('tab-create').classList.toggle('on', !j); $('tab-join').classList.toggle('on', j);
-  $('form-create').hidden = j; $('form-join').hidden = !j;
+  $('form-join').hidden = !j;
   $('w-go').textContent = j ? 'Join vault' : 'Create vault';
 }
 
@@ -299,13 +299,10 @@ $('btn-settings').onclick = async () => {
   const info = await inv('app_state');
   modal(`<h3>Settings</h3>
     <label>Your name (shown on your cursor)<input id="s-name" value="${esc(me.name)}"></label>
-    <label>Server <input id="s-server" value="${esc(info.vault?.server || '')}" placeholder="wss://notes.example.com"></label>
-    <label>Server secret <input id="s-secret" type="password" placeholder="(unchanged)"></label>
-    <p class="muted">Vault: ${esc(info.vault?.path || '')}<br>Id: ${esc(info.vault?.id || '')}<br>Server changes apply after restarting the app.</p>
+    <p class="muted">Vault: ${esc(info.vault?.path || '')}<br>Id: ${esc(info.vault?.id || '')}</p>
     <div class="row" style="justify-content:flex-end"><button id="s-ok" class="primary">Save</button></div>`, (close) => {
     $('s-ok').onclick = async () => {
       me.name = $('s-name').value.trim() || me.name; localStorage.setItem('name', me.name);
-      await inv('set_server', { server: $('s-server').value.trim() || null, secret: $('s-secret').value || null });
       close();
     };
   });
