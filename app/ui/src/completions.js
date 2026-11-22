@@ -31,7 +31,7 @@ function applyLink(open, body) {
 }
 
 export function wikiCompletion({ getIndex, getPath }) {
-  return (ctx) => {
+  return async (ctx) => {
     const line = ctx.state.doc.lineAt(ctx.pos);
     const before = line.text.slice(0, ctx.pos - line.from);
     const open = before.lastIndexOf('[[');
@@ -43,7 +43,7 @@ export function wikiCompletion({ getIndex, getPath }) {
     const query = before.slice(open + 2);
     if (query.includes('|')) return null; // typing an alias
     const hash = query.indexOf('#');
-    const index = getIndex();
+    const index = await getIndex();
 
     if (hash >= 0) {
       const wanted = query.slice(0, hash).trim().toLowerCase();

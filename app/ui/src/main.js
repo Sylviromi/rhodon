@@ -35,9 +35,12 @@ localStorage.setItem('name', me.name);
 let files = [];
 let cur = null;
 let noteIndex = [];
+let noteIndexAt = 0;
 
-async function refreshIndex() {
-  try { noteIndex = await inv('note_index'); } catch {}
+async function refreshIndex(force = false) {
+  if (!force && Date.now() - noteIndexAt < 1000) return noteIndex;
+  try { noteIndex = await inv('note_index'); noteIndexAt = Date.now(); } catch {}
+  return noteIndex;
 }
 let openFolders = new Set(JSON.parse(localStorage.getItem('open') || '[]'));
 let netState = { online: false, msg: 'starting' };
@@ -202,7 +205,7 @@ async function refreshFiles() {
     else { cur.path = f.path; $('title').textContent = f.path; }
   }
   renderTree();
-  refreshIndex();
+  refreshIndex(true);
 }
 
 async function newFile(prefill = '') {
@@ -273,7 +276,7 @@ async function followWikilink(name) {
   }
 }
 
-const wikiComplete = wikiCompletion({ getIndex: () => noteIndex, getPath: () => cur?.path });
+const wikiComplete = wikiCompletion({ getIndex: () => refreshIndex(), getPath: () => cur?.path });
 const [wikiPlugin, wikiClick] = wikiLinkExtensions(followWikilink);
 const [extLinkPlugin, extLinkClick] = externalLinkExtensions((url) => inv('open_url', { url }));
 const [tagPlugin, tagClick] = tagExtensions((name) => {
