@@ -158,6 +158,14 @@ fn invite_name(invite: String) -> Option<String> {
     rhodon_core::vault::invite_name(&invite)
 }
 
+#[tauri::command]
+fn open_url(url: String) -> R<()> {
+    if !(url.starts_with("http://") || url.starts_with("https://") || url.starts_with("mailto:")) {
+        return Err("unsupported link".into());
+    }
+    open::that(url).map_err(e)
+}
+
 fn vault_dir(app: &AppHandle, main: &str, name: &str) -> R<PathBuf> {
     let name = name.trim();
     if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']) {
@@ -343,7 +351,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
-            app_state, net_state, default_dir, invite_name, list_vaults, switch_vault, create_vault, join_vault, list_files, open_doc, doc_update, aware_update, create_file, rename_file, delete_file, create_dir, rename_dir, delete_dir, list_dirs, search, invite, debug_log
+            app_state, net_state, default_dir, invite_name, open_url, list_vaults, switch_vault, create_vault, join_vault, list_files, open_doc, doc_update, aware_update, create_file, rename_file, delete_file, create_dir, rename_dir, delete_dir, list_dirs, search, invite, debug_log
         ])
         .build(tauri::generate_context!())
         .expect("error building app")

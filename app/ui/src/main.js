@@ -10,6 +10,7 @@ import { yCollab, yUndoManagerKeymap } from 'y-codemirror.next';
 import { taskPlugin, taskKeymap } from './tasks.js';
 import { wikiLinkExtensions } from './wikilinks.js';
 import { tagExtensions } from './tags.js';
+import { externalLinkExtensions } from './external-links.js';
 
 const T = window.__TAURI__;
 const inv = (cmd, args) => T.core.invoke(cmd, args);
@@ -246,6 +247,7 @@ async function followWikilink(name) {
 }
 
 const [wikiPlugin, wikiClick] = wikiLinkExtensions(followWikilink);
+const [extLinkPlugin, extLinkClick] = externalLinkExtensions((url) => inv('open_url', { url }));
 const [tagPlugin, tagClick] = tagExtensions((name) => {
   $('q').value = '#' + name;
   $('q').oninput();
@@ -288,7 +290,7 @@ async function openFile(id) {
       extensions: [
         keymap.of([...yUndoManagerKeymap, ...defaultKeymap, indentWithTab]),
         drawSelection(), EditorView.lineWrapping, markdown(), syntaxHighlighting(hl),
-        wikiPlugin, wikiClick, tagPlugin, tagClick, taskPlugin, taskKeymap,
+        wikiPlugin, wikiClick, tagPlugin, tagClick, extLinkPlugin, extLinkClick, taskPlugin, taskKeymap,
         yCollab(ytext, awareness, { undoManager: undo }),
       ],
     }),
