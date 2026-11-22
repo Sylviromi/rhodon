@@ -471,17 +471,45 @@ function renderPeers() {
 }
 
 // ---------- search / switcher ----------
-let sTimer;
+let sTimer, hitSel = -1;
+const hlTerms = (text, terms) => {
+  if (!terms.length) return esc(text);
+  const re = new RegExp('(' + terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'gi');
+  return text.split(re).map((p, i) => (i % 2 ? `<mark>${esc(p)}</mark>` : esc(p))).join('');
+};
+const selectHit = (i) => {
+  const els = [...$('results').querySelectorAll('.res')];
+  if (!els.length) return;
+  hitSel = Math.max(0, Math.min(i, els.length - 1));
+  els.forEach((e, j) => e.classList.toggle('active', j === hitSel));
+  els[hitSel].scrollIntoView({ block: 'nearest' });
+};
+const clearSearch = () => { $('q').value = ''; $('results').hidden = true; $('tree').hidden = false; hitSel = -1; };
 $('q').oninput = () => {
   clearTimeout(sTimer);
   const q = $('q').value.trim();
-  if (!q) { $('results').hidden = true; $('tree').hidden = false; return; }
+  if (!q) { clearSearch(); return; }
   sTimer = setTimeout(async () => {
     const hits = await inv('search', { q });
+    const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
     $('tree').hidden = true; $('results').hidden = false;
-    $('results').innerHTML = hits.map((h) => `<div class="hit" data-id="${h.id}"><div>${esc(h.path)}</div><div class="snip">${esc(h.snippet)}</div></div>`).join('') || '<p class="muted" style="padding:8px">No matches</p>';
-    $('results').querySelectorAll('.hit').forEach((e) => (e.onclick = () => openFile(e.dataset.id)));
+    $('results').innerHTML = hits.length
+      ? `<div class="res-head">${hits.length} ${hits.length === 1 ? 'note' : 'notes'}</div>` + hits.map((h) => {
+        const dir = h.path.includes('/') ? h.path.slice(0, h.path.lastIndexOf('/')) : '';
+        const more = h.count > h.lines.length ? `<div class="res-more">+${h.count - h.lines.length} more</div>` : '';
+        return `<div class="res${cur?.id === h.id ? ' sel' : ''}" data-id="${h.id}"><div class="res-title">${ICON.note}<span class="res-name">${hlTerms(baseName(h.path), terms)}</span>${dir ? `<span class="res-dir">${esc(dir)}</span>` : ''}</div>${h.lines.map((l) => `<div class="res-line"><span class="res-n">${l.n}</span><span class="res-t">${hlTerms(l.t, terms)}</span></div>`).join('')}${more}</div>`;
+      }).join('')
+      : '<p class="muted" style="padding:8px">No matches</p>';
+    $('results').querySelectorAll('.res').forEach((e) => (e.onclick = () => openFile(e.dataset.id)));
+    hitSel = -1; selectHit(0);
   }, 150);
+};
+$('q').onkeydown = (e) => {
+  if ($('results').hidden) return;
+  if (e.key === 'ArrowDown') { e.preventDefault(); selectHit(hitSel + 1); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); selectHit(hitSel - 1); }
+  else if (e.key === 'Enter') { const el = $('results').querySelectorAll('.res')[hitSel]; if (el) openFile(el.dataset.id); }
+  else if (e.key === 'Escape') clearSearch();
 };
 
 function switcher() {

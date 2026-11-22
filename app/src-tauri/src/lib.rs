@@ -352,7 +352,7 @@ async fn list_dirs(st: State<'_, AppState>) -> R<Vec<String>> {
 
 #[tauri::command]
 async fn search(st: State<'_, AppState>, q: String) -> R<Vec<serde_json::Value>> {
-    with_vault(&st, |v, _| Ok(v.search(&q).into_iter().map(|(id, path, snippet)| json!({ "id": id, "path": path, "snippet": snippet })).collect())).await
+    with_vault(&st, |v, _| Ok(v.search(&q).into_iter().map(|(id, path, lines, count)| json!({ "id": id, "path": path, "lines": lines.into_iter().map(|(n, t)| json!({ "n": n, "t": t })).collect::<Vec<_>>(), "count": count })).collect())).await
 }
 
 #[tauri::command]

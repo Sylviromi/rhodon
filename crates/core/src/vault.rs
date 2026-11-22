@@ -477,17 +477,42 @@ impl Vault {
         self.write_disk()
     }
 
-    pub fn search(&mut self, q: &str) -> Vec<(String, String, String)> {
-        let q = q.to_lowercase();
+    /// Notes whose text or path contain every whitespace-separated term, best first:
+    /// (id, path, up to 3 matching lines as (1-based line, snippet), total matching lines).
+    pub fn search(&mut self, q: &str) -> Vec<(String, String, Vec<(usize, String)>, usize)> {
+        let terms: Vec<String> = q.to_lowercase().split_whitespace().map(String::from).collect();
+        if terms.is_empty() {
+            return vec![];
+        }
         let mut out = vec![];
         for (id, path) in self.entries() {
-            let text = self.text(&id);
-            let line = text.lines().find(|l| l.to_lowercase().contains(&q));
-            if line.is_some() || path.to_lowercase().contains(&q) {
-                let snip = line.unwrap_or("").chars().take(120).collect::<String>();
-                out.push((id, path, snip));
+            let text = self.text(&id).to_lowercase();
+            let lpath = path.to_lowercase();
+            if !terms.iter().all(|t| text.contains(t) || lpath.contains(t)) {
+                continue;
             }
+            let src = self.text(&id);
+            let mut lines = vec![];
+            let mut count = 0;
+            for (i, line) in src.lines().enumerate() {
+                let low = line.to_lowercase();
+                let Some(at) = terms.iter().filter_map(|t| low.find(t.as_str())).min() else { continue };
+                count += 1;
+                if lines.len() < 3 {
+                    let col = low[..at].chars().count();
+                    let start = col.saturating_sub(40);
+                    let chars: Vec<char> = line.chars().collect();
+                    let end = (start + 120).min(chars.len());
+                    let mut snip: String = chars[start.min(chars.len())..end].iter().collect();
+                    if start > 0 { snip.insert(0, '…'); }
+                    if end < chars.len() { snip.push('…'); }
+                    lines.push((i + 1, snip));
+                }
+            }
+            out.push((id, path, lines, count));
         }
+        let first = terms[0].clone();
+        out.sort_by_key(|(_, path, _, count)| (!path.to_lowercase().contains(&first), std::cmp::Reverse(*count)));
         out
     }
 
