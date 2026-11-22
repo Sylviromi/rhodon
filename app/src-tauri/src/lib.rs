@@ -30,6 +30,7 @@ fn last_vault_file(app: &AppHandle) -> Option<PathBuf> {
 
 async fn start(app: &AppHandle, st: &AppState, mut vault: Vault) -> R<()> {
     let mut changes = vault.take_changes().ok_or("vault already started")?;
+    vault.set_server(Some(SERVER.into()), Some(SECRET.into())).map_err(e)?;
     let has_server = vault.meta.server.is_some();
     let path = vault.dir.clone();
     let v = vault.shared();
