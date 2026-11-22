@@ -20,7 +20,7 @@ import { tableField, tableKeymap } from './tables.js';
 import { markdownBrackets, markdownPairing } from './pairing.js';
 import { autocompletion, closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
 import { wikiCompletion } from './completions.js';
-import { loadSettings, saveSettings, countWords, spellcheckAttrs } from './settings.js';
+import { SCALES, loadSettings, saveSettings, countWords, spellcheckAttrs } from './settings.js';
 
 const T = window.__TAURI__;
 const inv = (cmd, args) => T.core.invoke(cmd, args);
@@ -48,6 +48,9 @@ async function refreshIndex(force = false) {
 let openFolders = new Set(JSON.parse(localStorage.getItem('open') || '[]'));
 let netState = { online: false, msg: 'starting' };
 const settings = loadSettings();
+const LABELS = { small: 'Small', normal: 'Normal', large: 'Large', huge: 'Extra large' };
+const applyScale = () => { document.documentElement.style.zoom = SCALES[settings.scale] ?? 1; };
+applyScale();
 const spellCompartment = new Compartment();
 
 // ---------- modal helpers ----------
@@ -440,22 +443,26 @@ $('btn-invite').onclick = async () => {
 };
 $('btn-settings').onclick = async () => {
   const info = await inv('app_state');
-  modal(`<h3>Settings</h3>
-    <label>Your name (shown on your cursor)<input id="s-name" value="${esc(me.name)}"></label>
-    <label class="check"><input type="checkbox" id="s-words" ${settings.words ? 'checked' : ''}> Show word count</label>
-    <label class="check"><input type="checkbox" id="s-spell" ${settings.spellcheck ? 'checked' : ''}> Check spelling while typing</label>
-    <p class="muted">Vault: ${esc(info.vault?.path || '')}<br>Id: ${esc(info.vault?.id || '')}</p>
-    <div class="row" style="justify-content:flex-end"><button id="s-ok" class="primary">Save</button></div>`, (close) => {
-    $('s-ok').onclick = async () => {
-      me.name = $('s-name').value.trim() || me.name; localStorage.setItem('name', me.name);
-      settings.words = $('s-words').checked;
-      settings.spellcheck = $('s-spell').checked;
-      saveSettings(settings);
-      if (cur?.view) {
-        cur.view.dispatch({ effects: spellCompartment.reconfigure(EditorView.contentAttributes.of(spellcheckAttrs(settings.spellcheck))) });
-      }
-      renderCount();
-      close();
+  const toggle = (id, title, desc, on) => `<label class="set-row"><span><b>${title}</b><small>${desc}</small></span><input type="checkbox" class="switch" id="${id}" ${on ? 'checked' : ''}></label>`;
+  modal(`<div class="set-head"><h3>Settings</h3><button id="s-x" class="icon" title="Close" aria-label="Close"><svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></button></div>
+    <div class="set-sec">Profile</div>
+    <div class="set-group"><label class="set-row"><span><b>Name</b><small>Shown on your cursor to collaborators</small></span><input id="s-name" value="${esc(me.name)}"></label></div>
+    <div class="set-sec">Appearance</div>
+    <div class="set-group"><div class="set-row"><span><b>Interface size</b><small>Scales the whole app</small></span><div class="seg" id="s-scale">${Object.keys(SCALES).map((k) => `<button data-k="${k}" class="${k === settings.scale ? 'on' : ''}">${LABELS[k]}</button>`).join('')}</div></div></div>
+    <div class="set-sec">Editor</div>
+    <div class="set-group">${toggle('s-words', 'Word count', 'Show the number of words in the status bar', settings.words)}${toggle('s-spell', 'Spell check', 'Underline misspelled words while typing', settings.spellcheck)}</div>
+    <div class="set-sec">Vault</div>
+    <div class="set-group"><div class="set-row"><span><b>Location</b><small class="mono">${esc(info.vault?.path || '')}</small></span></div><div class="set-row"><span><b>Id</b><small class="mono">${esc(info.vault?.id || '')}</small></span></div></div>`, (close) => {
+    $('s-x').onclick = close;
+    document.querySelectorAll('#s-scale button').forEach((b) => b.onclick = () => {
+      settings.scale = b.dataset.k; saveSettings(settings); applyScale();
+      document.querySelectorAll('#s-scale button').forEach((x) => x.classList.toggle('on', x === b));
+    });
+    $('s-name').onchange = () => { me.name = $('s-name').value.trim() || me.name; $('s-name').value = me.name; localStorage.setItem('name', me.name); };
+    $('s-words').onchange = () => { settings.words = $('s-words').checked; saveSettings(settings); renderCount(); };
+    $('s-spell').onchange = () => {
+      settings.spellcheck = $('s-spell').checked; saveSettings(settings);
+      cur?.view?.dispatch({ effects: spellCompartment.reconfigure(EditorView.contentAttributes.of(spellcheckAttrs(settings.spellcheck))) });
     };
   });
 };

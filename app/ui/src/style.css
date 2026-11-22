@@ -103,3 +103,24 @@ main { flex:1; display:flex; flex-direction:column; min-width:0; }
 #preview blockquote { margin:0; padding-left:14px; border-left:3px solid var(--line); color:var(--muted); }
 #preview table { border-collapse:collapse; } #preview th, #preview td { border:1px solid var(--line); padding:4px 10px; }
 #preview th { background:var(--panel); } #preview img { max-width:100%; }
+#modal-card:has(.set-head) { width:min(560px, 92vw); max-height:86vh; overflow:auto; padding:18px 20px 22px; }
+.set-head { display:flex; align-items:center; justify-content:space-between; margin-bottom:4px; }
+.set-head h3 { margin:0; font-size:17px; }
+button.icon { display:flex; padding:4px; background:none; color:var(--muted); }
+button.icon:hover { color:var(--fg); background:var(--line); }
+.set-sec { margin:18px 0 6px 2px; font-size:11px; font-weight:600; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); }
+.set-group { background:var(--bg); border:1px solid var(--line); border-radius:8px; }
+.set-row { display:flex; align-items:center; justify-content:space-between; gap:16px; margin:0; padding:10px 14px; }
+.set-row + .set-row { border-top:1px solid var(--line); }
+.set-row > span { display:flex; flex-direction:column; min-width:0; }
+.set-row small { color:var(--muted); font-size:12px; }
+.set-row small.mono { font:12px ui-monospace, monospace; word-break:break-all; user-select:all; }
+.set-row input:not(.switch) { width:200px; flex:none; background:var(--panel); }
+input.switch { appearance:none; -webkit-appearance:none; flex:none; width:34px; height:20px; padding:0; margin:0; border:0; border-radius:10px; background:var(--line); position:relative; cursor:pointer; transition:background .15s; }
+input.switch::after { content:""; position:absolute; top:2px; left:2px; width:16px; height:16px; border-radius:50%; background:var(--fg); transition:transform .15s; }
+input.switch:checked { background:var(--accent); }
+input.switch:checked::after { transform:translateX(14px); background:#0c1020; }
+input.switch:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.seg { display:flex; flex:none; background:var(--panel); border:1px solid var(--line); border-radius:7px; padding:2px; gap:2px; }
+.seg button { background:none; color:var(--muted); padding:3px 10px; border-radius:5px; }
+.seg button.on { background:var(--accent); color:#0c1020; font-weight:600; }
