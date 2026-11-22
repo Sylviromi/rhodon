@@ -105,13 +105,39 @@ function parseTable(state, table) {
   });
 }
 
-function inlineText(text) {
-  return text
-    .replace(/\\\|/g, '|')
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/\*\*([^*]+)\*\*/g, '$1')
-    .replace(/__([^_]+)__/g, '$1')
-    .replace(/[*_~`]/g, '');
+const inlineRe = /(`[^`]+`)|(\*\*|__)([\s\S]+?)\2|(\*|_)([\s\S]+?)\4|~~([\s\S]+?)~~|\[([^\]]*)\]\(([^)]*)\)/g;
+
+function renderInline(text, parent) {
+  const src = text.replace(/\\\|/g, '|').replace(/\\\\/g, '\\');
+  let last = 0;
+  for (const m of src.matchAll(inlineRe)) {
+    if (m.index > last) parent.appendChild(document.createTextNode(src.slice(last, m.index)));
+    if (m[1] !== undefined) {
+      const el = document.createElement('code');
+      el.textContent = m[1].slice(1, -1);
+      parent.appendChild(el);
+    } else if (m[2] !== undefined) {
+      const el = document.createElement('strong');
+      renderInline(m[3], el);
+      parent.appendChild(el);
+    } else if (m[4] !== undefined) {
+      const el = document.createElement('em');
+      renderInline(m[5], el);
+      parent.appendChild(el);
+    } else if (m[6] !== undefined) {
+      const el = document.createElement('s');
+      renderInline(m[6], el);
+      parent.appendChild(el);
+    } else if (m[7] !== undefined) {
+      const el = document.createElement('span');
+      el.className = 'cm-table-link';
+      el.title = m[8];
+      renderInline(m[7], el);
+      parent.appendChild(el);
+    }
+    last = m.index + m[0].length;
+  }
+  if (last < src.length) parent.appendChild(document.createTextNode(src.slice(last)));
 }
 
 class TableWidget extends WidgetType {
@@ -133,7 +159,7 @@ class TableWidget extends WidgetType {
       for (let i = 0; i < cells.length; i++) {
         const cell = cells[i];
         const el = document.createElement(tag);
-        el.textContent = inlineText(cell.text);
+        renderInline(cell.text, el);
         if (this.aligns[i]) el.style.textAlign = this.aligns[i];
         el.addEventListener('mousedown', (e) => {
           e.preventDefault();

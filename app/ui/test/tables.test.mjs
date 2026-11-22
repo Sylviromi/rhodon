@@ -86,4 +86,18 @@ renderedView.destroy();
   v.destroy();
 }
 
+// --- inline markdown in rendered cells ---
+const richDoc = '| **bold** | *em* | `code` | ~~del~~ | [label](https://e) |\n| --- | --- | --- | --- | --- |\n| x | y | z | w | v |\n\nafter';
+const rich = make(richDoc, richDoc.length);
+const rtable = rich.contentDOM.querySelector('.cm-rendered-table');
+assert.ok(rtable, 'rich table rendered');
+assert.equal(rtable.querySelector('th strong')?.textContent, 'bold');
+assert.equal(rtable.querySelector('th em')?.textContent, 'em');
+assert.equal(rtable.querySelector('th code')?.textContent, 'code');
+assert.equal(rtable.querySelector('th s')?.textContent, 'del');
+assert.equal(rtable.querySelector('th .cm-table-link')?.textContent, 'label');
+assert.equal(rtable.querySelector('th .cm-table-link')?.title, 'https://e');
+assert.ok(!rtable.textContent.includes('**'), 'markers are not shown');
+rich.destroy();
+
 console.log('table tests passed');
