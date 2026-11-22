@@ -15,14 +15,14 @@ globalThis.getSelection = () => w.getSelection();
 const { EditorView, keymap } = await import('@codemirror/view');
 const { EditorState } = await import('@codemirror/state');
 const { defaultKeymap, indentWithTab } = await import('@codemirror/commands');
-const { markdown } = await import('@codemirror/lang-markdown');
+const { markdownSupport } = await import('../src/markdown-support.js');
 const { forceParsing } = await import('@codemirror/language');
 const { editingKeymap } = await import('../src/editing.js');
 
 const make = (doc, anchor = 0, head = anchor) => {
   const view = new EditorView({
     parent: document.getElementById('ed'),
-    state: EditorState.create({ doc, selection: { anchor, head }, extensions: [markdown(), keymap.of([...defaultKeymap, indentWithTab]), editingKeymap] }),
+    state: EditorState.create({ doc, selection: { anchor, head }, extensions: [markdownSupport, keymap.of([...defaultKeymap, indentWithTab]), editingKeymap] }),
   });
   forceParsing(view, doc.length);
   return view;
@@ -74,10 +74,8 @@ const press = (view, key, mods = {}) => view.contentDOM.dispatchEvent(
   const view = make('- [ ] item');
   view.dispatch({ selection: { anchor: 7 } });
   press(view, 'i', { ctrlKey: true });
-  assert.equal(view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to), '[ ] item');
-  press(view, 'i', { ctrlKey: true });
   assert.equal(view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to), '- [ ] item',
-    'a second press selects the list item');
+    'GFM task items select the whole item');
   view.destroy();
 }
 

@@ -15,7 +15,7 @@ globalThis.getSelection = () => w.getSelection();
 // Imported after the DOM globals exist.
 const { EditorView } = await import('@codemirror/view');
 const { EditorState } = await import('@codemirror/state');
-const { markdown } = await import('@codemirror/lang-markdown');
+const { markdownSupport } = await import('../src/markdown-support.js');
 const { forceParsing } = await import('@codemirror/language');
 const { wikiLinkAt, wikiLinkExtensions, parseWikiLink } = await import('../src/wikilinks.js');
 
@@ -38,7 +38,7 @@ const doc = [
 const [wikiPlugin, wikiClick] = wikiLinkExtensions(() => {});
 const view = new EditorView({
   parent: document.getElementById('ed'),
-  state: EditorState.create({ doc, extensions: [markdown(), wikiPlugin, wikiClick] }),
+  state: EditorState.create({ doc, extensions: [markdownSupport, wikiPlugin, wikiClick] }),
 });
 forceParsing(view, doc.length);
 

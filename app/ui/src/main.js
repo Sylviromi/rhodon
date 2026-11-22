@@ -2,7 +2,7 @@ import * as Y from 'yjs';
 import { Awareness, encodeAwarenessUpdate, applyAwarenessUpdate } from 'y-protocols/awareness';
 import { EditorView, keymap, drawSelection } from '@codemirror/view';
 import { EditorState } from '@codemirror/state';
-import { markdown } from '@codemirror/lang-markdown';
+import { markdownSupport } from './markdown-support.js';
 import { syntaxHighlighting, HighlightStyle } from '@codemirror/language';
 import { tags as t } from '@lezer/highlight';
 import { defaultKeymap, indentWithTab } from '@codemirror/commands';
@@ -14,6 +14,7 @@ import { tagExtensions } from './tags.js';
 import { externalLinkExtensions } from './external-links.js';
 import { emojiPlugin } from './emoji.js';
 import { editingKeymap } from './editing.js';
+import { tablePlugin, tableKeymap } from './tables.js';
 
 const T = window.__TAURI__;
 const inv = (cmd, args) => T.core.invoke(cmd, args);
@@ -304,8 +305,8 @@ async function openFile(id) {
       doc: ytext.toString(),
       extensions: [
         keymap.of([...yUndoManagerKeymap, ...defaultKeymap, indentWithTab]),
-        drawSelection(), EditorView.lineWrapping, markdown(), syntaxHighlighting(hl),
-        wikiPlugin, wikiClick, tagPlugin, tagClick, extLinkPlugin, extLinkClick, emojiPlugin, taskPlugin, taskKeymap, editingKeymap,
+        drawSelection(), EditorView.lineWrapping, markdownSupport, syntaxHighlighting(hl),
+        wikiPlugin, wikiClick, tagPlugin, tagClick, extLinkPlugin, extLinkClick, emojiPlugin, taskPlugin, taskKeymap, editingKeymap, tablePlugin, tableKeymap,
         yCollab(ytext, awareness, { undoManager: undo }),
       ],
     }),

@@ -14,7 +14,7 @@ globalThis.getSelection = () => w.getSelection();
 
 const { EditorView } = await import('@codemirror/view');
 const { EditorState } = await import('@codemirror/state');
-const { markdown } = await import('@codemirror/lang-markdown');
+const { markdownSupport } = await import('../src/markdown-support.js');
 const { forceParsing } = await import('@codemirror/language');
 const { emojiPlugin } = await import('../src/emoji.js');
 
@@ -34,7 +34,7 @@ const doc = [
 
 const view = new EditorView({
   parent: document.getElementById('ed'),
-  state: EditorState.create({ doc, extensions: [markdown(), emojiPlugin] }),
+  state: EditorState.create({ doc, extensions: [markdownSupport, emojiPlugin] }),
 });
 forceParsing(view, doc.length);
 

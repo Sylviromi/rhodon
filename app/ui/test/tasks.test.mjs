@@ -16,7 +16,7 @@ globalThis.getSelection = () => w.getSelection();
 const { EditorView, keymap } = await import('@codemirror/view');
 const { EditorState } = await import('@codemirror/state');
 const { defaultKeymap } = await import('@codemirror/commands');
-const { markdown } = await import('@codemirror/lang-markdown');
+const { markdownSupport } = await import('../src/markdown-support.js');
 const { forceParsing } = await import('@codemirror/language');
 const { taskPlugin, taskKeymap, toggleTaskLine, continueTask } = await import('../src/tasks.js');
 
@@ -26,7 +26,7 @@ const make = (doc, pos = 0) => {
     state: EditorState.create({
       doc,
       selection: { anchor: pos },
-      extensions: [keymap.of([...defaultKeymap]), markdown(), taskPlugin, taskKeymap],
+      extensions: [keymap.of([...defaultKeymap]), markdownSupport, taskPlugin, taskKeymap],
     }),
   });
   // Deterministic parse: the plugin should then rebuild without code-block items.

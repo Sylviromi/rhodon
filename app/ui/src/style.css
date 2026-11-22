@@ -46,6 +46,8 @@ main { flex:1; display:flex; flex-direction:column; min-width:0; }
 .cm-tag { color:#8fd3a3; background:#1d2f26; border-radius:4px; padding:0 3px; cursor:pointer; }
 .cm-tag:hover { background:#27402f; }
 .cm-extlink { cursor:pointer; }
+.cm-table-head { font-weight:600; }
+.cm-table-delim { color:var(--muted); }
 .cm-emoji { font-family:"Noto Color Emoji", "Apple Color Emoji", "Segoe UI Emoji", sans-serif; font-size:1.05em; vertical-align:-1px; }
 .cm-task-box { appearance:none; -webkit-appearance:none; padding:0; width:15px; height:15px; margin:0 0 0 2px; border:1.5px solid #6b7280; border-radius:4px; background:transparent; cursor:pointer; vertical-align:-3px; }
 .cm-task-box:hover { border-color:var(--accent); }

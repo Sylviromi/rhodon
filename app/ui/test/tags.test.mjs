@@ -14,7 +14,7 @@ globalThis.getSelection = () => w.getSelection();
 
 const { EditorView } = await import('@codemirror/view');
 const { EditorState } = await import('@codemirror/state');
-const { markdown } = await import('@codemirror/lang-markdown');
+const { markdownSupport } = await import('../src/markdown-support.js');
 const { forceParsing } = await import('@codemirror/language');
 const { tagAt, tagExtensions } = await import('../src/tags.js');
 
@@ -35,7 +35,7 @@ const searched = [];
 const [tagPlugin, tagClick] = tagExtensions((name) => searched.push(name));
 const view = new EditorView({
   parent: document.getElementById('ed'),
-  state: EditorState.create({ doc, extensions: [markdown(), tagPlugin, tagClick] }),
+  state: EditorState.create({ doc, extensions: [markdownSupport, tagPlugin, tagClick] }),
 });
 forceParsing(view, doc.length);
 
