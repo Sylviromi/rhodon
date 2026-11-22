@@ -14,6 +14,11 @@ export function inCodeNode(tree, pos) {
   return false;
 }
 
+export function inUrlNode(tree, pos) {
+  for (let n = tree.resolveInner(pos, 1); n; n = n.parent) if (n.name === 'URL') return true;
+  return false;
+}
+
 export function inCodeAt(state, pos) {
   return treeCovers(state, pos) && inCodeNode(syntaxTree(state), pos);
 }

@@ -12,6 +12,7 @@ import { wikiLinkExtensions, parseWikiLink } from './wikilinks.js';
 import { headingPosition } from './headings.js';
 import { tagExtensions } from './tags.js';
 import { externalLinkExtensions } from './external-links.js';
+import { emojiPlugin } from './emoji.js';
 
 const T = window.__TAURI__;
 const inv = (cmd, args) => T.core.invoke(cmd, args);
@@ -303,7 +304,7 @@ async function openFile(id) {
       extensions: [
         keymap.of([...yUndoManagerKeymap, ...defaultKeymap, indentWithTab]),
         drawSelection(), EditorView.lineWrapping, markdown(), syntaxHighlighting(hl),
-        wikiPlugin, wikiClick, tagPlugin, tagClick, extLinkPlugin, extLinkClick, taskPlugin, taskKeymap,
+        wikiPlugin, wikiClick, tagPlugin, tagClick, extLinkPlugin, extLinkClick, emojiPlugin, taskPlugin, taskKeymap,
         yCollab(ytext, awareness, { undoManager: undo }),
       ],
     }),
