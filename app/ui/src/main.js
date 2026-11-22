@@ -37,7 +37,7 @@ function modal(html, onMount) {
 }
 const askText = (title, value = '') => new Promise((res) => {
   modal(`<h3>${esc(title)}</h3><input id="ask" value="${esc(value)}"><div class="row" style="margin-top:12px;justify-content:flex-end"><button id="ask-no">Cancel</button><button id="ask-ok" class="primary">OK</button></div>`, (close) => {
-    const i = $('ask'); i.focus(); i.select();
+    const i = $('ask'); i.focus(); i.setSelectionRange(i.value.length, i.value.length);
     const done = (v) => { close(); res(v); };
     $('ask-ok').onclick = () => done(i.value.trim() || null);
     $('ask-no').onclick = () => done(null);
