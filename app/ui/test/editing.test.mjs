@@ -12,14 +12,21 @@ for (const k of ['window', 'document', 'navigator', 'MutationObserver', 'request
 }
 globalThis.getSelection = () => w.getSelection();
 
-const { EditorView } = await import('@codemirror/view');
+const { EditorView, keymap } = await import('@codemirror/view');
 const { EditorState } = await import('@codemirror/state');
+const { defaultKeymap, indentWithTab } = await import('@codemirror/commands');
+const { markdown } = await import('@codemirror/lang-markdown');
+const { forceParsing } = await import('@codemirror/language');
 const { editingKeymap } = await import('../src/editing.js');
 
-const make = (doc, anchor = 0, head = anchor) => new EditorView({
-  parent: document.getElementById('ed'),
-  state: EditorState.create({ doc, selection: { anchor, head }, extensions: [editingKeymap] }),
-});
+const make = (doc, anchor = 0, head = anchor) => {
+  const view = new EditorView({
+    parent: document.getElementById('ed'),
+    state: EditorState.create({ doc, selection: { anchor, head }, extensions: [markdown(), keymap.of([...defaultKeymap, indentWithTab]), editingKeymap] }),
+  });
+  forceParsing(view, doc.length);
+  return view;
+};
 const press = (view, key, mods = {}) => view.contentDOM.dispatchEvent(
   new w.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...mods }));
 
@@ -51,6 +58,26 @@ const press = (view, key, mods = {}) => view.contentDOM.dispatchEvent(
   const view = make('a\nb', 0);
   press(view, 'ArrowDown', { altKey: true, shiftKey: true });
   assert.equal(view.state.doc.toString(), 'a\na\nb', 'Shift+Alt+Down duplicates downwards');
+  view.destroy();
+}
+
+// --- select block ---
+{
+  const view = make('# Head\n\none two\nthree\n\n- [ ] item');
+  view.dispatch({ selection: { anchor: 10 } }); // inside "one two"
+  press(view, 'i', { ctrlKey: true });
+  assert.equal(view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to),
+    'one two\nthree', 'Mod-i selects the paragraph');
+  view.destroy();
+}
+{
+  const view = make('- [ ] item');
+  view.dispatch({ selection: { anchor: 7 } });
+  press(view, 'i', { ctrlKey: true });
+  assert.equal(view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to), '[ ] item');
+  press(view, 'i', { ctrlKey: true });
+  assert.equal(view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to), '- [ ] item',
+    'a second press selects the list item');
   view.destroy();
 }
 
