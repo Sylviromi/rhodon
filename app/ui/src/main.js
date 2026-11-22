@@ -79,47 +79,102 @@ function setMode(j) {
 
 // ---------- file tree ----------
 const baseName = (p) => p.split('/').pop().replace(/\.md$/, '');
+let dirs = [];
+let drag = null;
 
 function buildTree() {
   const root = { dirs: {}, files: [] };
-  for (const f of files) {
-    const parts = f.path.split('/');
-    let n = root;
-    for (const d of parts.slice(0, -1)) n = (n.dirs[d] ||= { dirs: {}, files: [] });
-    n.files.push(f);
-  }
+  const node = (parts) => parts.reduce((n, d) => (n.dirs[d] ||= { dirs: {}, files: [] }), root);
+  for (const d of dirs) node(d.split('/'));
+  for (const f of files) node(f.path.split('/').slice(0, -1)).files.push(f);
   return root;
 }
+
+const saveOpen = () => localStorage.setItem('open', JSON.stringify([...openFolders]));
+const joinPath = (dir, name) => (dir ? dir + '/' : '') + name;
+const call = async (cmd, args) => { try { await inv(cmd, args); await refreshFiles(); return true; } catch (e) { alert(e); return false; } };
 
 function renderTree() {
   const el = $('tree'); el.innerHTML = '';
   const walk = (node, prefix, depth) => {
     for (const d of Object.keys(node.dirs).sort()) {
-      const key = prefix + d + '/';
+      const key = prefix + d + '/', path = key.slice(0, -1);
       const open = openFolders.has(key);
       const row = document.createElement('div');
       row.className = 'node folder'; row.style.paddingLeft = 6 + depth * 14 + 'px';
+      row.draggable = true;
       row.innerHTML = `<span class="name">${open ? 'v' : '>'} ${esc(d)}</span>`;
-      row.onclick = () => { open ? openFolders.delete(key) : openFolders.add(key); localStorage.setItem('open', JSON.stringify([...openFolders])); renderTree(); };
+      row.onclick = () => { open ? openFolders.delete(key) : openFolders.add(key); saveOpen(); renderTree(); };
+      row.oncontextmenu = (e) => ctxMenu(e, { dir: path });
+      row.ondragstart = (e) => { drag = { dir: path }; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', path); };
+      dropTarget(row, path);
       el.appendChild(row);
       if (open) walk(node.dirs[d], key, depth + 1);
     }
     for (const f of node.files.sort((a, b) => a.path.localeCompare(b.path))) {
       const row = document.createElement('div');
       row.className = 'node' + (cur?.id === f.id ? ' sel' : ''); row.style.paddingLeft = 6 + depth * 14 + 'px';
-      row.innerHTML = `<span class="name">${esc(baseName(f.path))}</span><span class="acts"><span data-a="ren" title="Rename / move">ren</span><span data-a="del" title="Delete">del</span></span>`;
-      row.onclick = (e) => {
-        const a = e.target.dataset?.a;
-        if (a === 'ren') renameFile(f); else if (a === 'del') deleteFile(f); else openFile(f.id);
-      };
+      row.draggable = true;
+      row.innerHTML = `<span class="name">${esc(baseName(f.path))}</span>`;
+      row.onclick = () => openFile(f.id);
+      row.oncontextmenu = (e) => ctxMenu(e, { file: f });
+      row.ondragstart = (e) => { drag = { file: f }; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', f.path); };
+      dropTarget(row, prefix.slice(0, -1));
       el.appendChild(row);
     }
   };
   walk(buildTree(), '', 0);
 }
 
+function dropTarget(el, destDir) {
+  el.ondragover = (e) => { if (!drag) return; e.preventDefault(); e.stopPropagation(); document.querySelectorAll('.drop').forEach((x) => x.classList.remove('drop')); el.classList.add(el.classList.contains('folder') ? 'drop' : 'dropin'); };
+  el.ondragleave = () => el.classList.remove('drop', 'dropin');
+  el.ondrop = (e) => { e.preventDefault(); e.stopPropagation(); clearDrop(); moveInto(destDir); };
+}
+const clearDrop = () => document.querySelectorAll('.drop, .dropin').forEach((x) => x.classList.remove('drop', 'dropin'));
+$('tree').ondragover = (e) => { if (drag) e.preventDefault(); };
+$('tree').ondrop = (e) => { e.preventDefault(); clearDrop(); moveInto(''); };
+document.addEventListener('dragend', () => { drag = null; clearDrop(); });
+
+async function moveInto(destDir) {
+  const d = drag; drag = null;
+  if (!d) return;
+  if (destDir) { openFolders.add(destDir + '/'); saveOpen(); }
+  if (d.file) {
+    const np = joinPath(destDir, d.file.path.split('/').pop());
+    if (np !== d.file.path) await call('rename_file', { id: d.file.id, path: np });
+  } else {
+    const np = joinPath(destDir, d.dir.split('/').pop());
+    if (np === d.dir || destDir === d.dir || destDir.startsWith(d.dir + '/')) return;
+    await call('rename_dir', { from: d.dir, to: np });
+  }
+  renderTree();
+}
+
+function ctxMenu(e, target) {
+  e.preventDefault(); e.stopPropagation();
+  const dir = target.dir ?? '';
+  const items = [];
+  if (target.dir !== undefined || !target.file) items.push(['New note here', () => newFile(dir ? dir + '/' : '')], ['New folder here', () => newFolder(dir)]);
+  if (target.dir !== undefined) items.push(['Rename / move', () => renameDir(dir)], ['Delete folder', () => deleteDir(dir)]);
+  if (target.file) items.push(['Rename / move', () => renameFile(target.file)], ['Delete', () => deleteFile(target.file)]);
+  const m = $('ctx'); m.innerHTML = '';
+  for (const [label, fn] of items) {
+    const it = document.createElement('div'); it.className = 'ctx-item'; it.textContent = label;
+    it.onclick = () => { closeCtx(); fn(); };
+    m.appendChild(it);
+  }
+  m.hidden = false;
+  m.style.left = Math.min(e.clientX, innerWidth - 190) + 'px';
+  m.style.top = Math.min(e.clientY, innerHeight - items.length * 28 - 10) + 'px';
+}
+const closeCtx = () => { $('ctx').hidden = true; };
+document.addEventListener('mousedown', (e) => { if (!$('ctx').contains(e.target)) closeCtx(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeCtx(); });
+$('tree').oncontextmenu = (e) => ctxMenu(e, {});
+
 async function refreshFiles() {
-  files = await inv('list_files');
+  [files, dirs] = await Promise.all([inv('list_files'), inv('list_dirs')]);
   if (cur) {
     const f = files.find((x) => x.id === cur.id);
     if (!f) closeCurrent('This note was deleted.');
@@ -131,16 +186,33 @@ async function refreshFiles() {
 async function newFile(prefill = '') {
   const p = await askText('New note (path, e.g. projects/idea)', prefill);
   if (!p) return;
+  const dir = p.split('/').slice(0, -1).join('/');
+  if (dir) { openFolders.add(dir + '/'); saveOpen(); }
   try { const id = await inv('create_file', { path: p }); await refreshFiles(); openFile(id); } catch (e) { alert(e); }
+}
+async function newFolder(parent) {
+  const n = await askText(parent ? `New folder in ${parent}` : 'New folder', '');
+  if (!n) return;
+  if (parent) { openFolders.add(parent + '/'); saveOpen(); }
+  await call('create_dir', { path: joinPath(parent, n.replace(/^\/+|\/+$/g, '')) });
 }
 async function renameFile(f) {
   const p = await askText('Rename / move', f.path);
   if (!p || p === f.path) return;
-  try { await inv('rename_file', { id: f.id, path: p.endsWith('.md') ? p : p + '.md' }); await refreshFiles(); } catch (e) { alert(e); }
+  await call('rename_file', { id: f.id, path: p.endsWith('.md') ? p : p + '.md' });
+}
+async function renameDir(d) {
+  const p = await askText('Rename / move folder', d);
+  if (!p || p === d) return;
+  await call('rename_dir', { from: d, to: p.replace(/\/+$/, '') });
 }
 async function deleteFile(f) {
   if (!(await confirmBox(`Delete ${f.path}? This syncs to everyone.`))) return;
-  await inv('delete_file', { id: f.id }); await refreshFiles();
+  await call('delete_file', { id: f.id });
+}
+async function deleteDir(d) {
+  if (!(await confirmBox(`Delete folder ${d} and everything in it? This syncs to everyone.`))) return;
+  await call('delete_dir', { path: d });
 }
 
 // ---------- editor ----------

@@ -198,6 +198,41 @@ async fn delete_file(st: State<'_, AppState>, id: String) -> R<()> {
 }
 
 #[tauri::command]
+async fn create_dir(st: State<'_, AppState>, path: String) -> R<()> {
+    with_vault(&st, |v, c| {
+        v.create_dir(&path)?;
+        let _ = c.send(Cmd::Poke);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn rename_dir(st: State<'_, AppState>, from: String, to: String) -> R<()> {
+    with_vault(&st, |v, c| {
+        v.rename_dir(&from, &to)?;
+        let _ = c.send(Cmd::Poke);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn delete_dir(st: State<'_, AppState>, path: String) -> R<()> {
+    with_vault(&st, |v, c| {
+        v.delete_dir(&path)?;
+        let _ = c.send(Cmd::Poke);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn list_dirs(st: State<'_, AppState>) -> R<Vec<String>> {
+    with_vault(&st, |v, _| Ok(v.dirs().into_iter().collect())).await
+}
+
+#[tauri::command]
 async fn search(st: State<'_, AppState>, q: String) -> R<Vec<serde_json::Value>> {
     with_vault(&st, |v, _| Ok(v.search(&q).into_iter().map(|(id, path, snippet)| json!({ "id": id, "path": path, "snippet": snippet })).collect())).await
 }
@@ -251,7 +286,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
-            app_state, net_state, default_dir, create_vault, join_vault, list_files, open_doc, doc_update, aware_update, create_file, rename_file, delete_file, search, invite, debug_log
+            app_state, net_state, default_dir, create_vault, join_vault, list_files, open_doc, doc_update, aware_update, create_file, rename_file, delete_file, create_dir, rename_dir, delete_dir, list_dirs, search, invite, debug_log
         ])
         .build(tauri::generate_context!())
         .expect("error building app")

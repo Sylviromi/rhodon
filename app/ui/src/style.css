@@ -26,10 +26,6 @@ aside { width:270px; min-width:200px; background:var(--panel); border-right:1px 
 .node:hover { background:var(--line); }
 .node.sel { background:#2c3a66; }
 .node .name { flex:1; overflow:hidden; text-overflow:ellipsis; }
-.node .acts { display:none; gap:2px; }
-.node:hover .acts { display:flex; }
-.node .acts span { padding:0 4px; color:var(--muted); }
-.node .acts span:hover { color:var(--fg); }
 .folder { color:var(--muted); }
 .hit { padding:6px; border-radius:4px; cursor:pointer; }
 .hit:hover { background:var(--line); }
@@ -44,10 +40,15 @@ main { flex:1; display:flex; flex-direction:column; min-width:0; }
 .cm-scroller { font:15px/1.65 ui-monospace, "JetBrains Mono", monospace; padding:12px 6px; }
 .cm-content { max-width:860px; margin:0 auto; caret-color:var(--fg); }
 .cm-line { padding:0 16px; }
-.cm-cursor { border-left-color:var(--fg); }
+.cm-editor .cm-cursor, .cm-editor .cm-dropCursor { border-left:2px solid #fff !important; }
 .cm-selectionBackground, .cm-focused .cm-selectionBackground { background:#3b4a80 !important; }
 .cm-wikilink { color:var(--accent); cursor:pointer; text-decoration:underline; }
 .cm-ySelectionInfo { font:11px system-ui; padding:1px 4px; border-radius:3px 3px 3px 0; opacity:1; top:-1.4em; }
 .cm-header-1 { font-size:1.5em; } .cm-header-2 { font-size:1.3em; } .cm-header-3 { font-size:1.15em; }
 .sw-item { padding:5px 8px; border-radius:4px; cursor:pointer; } .sw-item.sel { background:#2c3a66; }
 .invite-box { user-select:all; word-break:break-all; background:var(--bg); border:1px solid var(--line); padding:8px; border-radius:5px; max-height:140px; overflow:auto; font:12px ui-monospace, monospace; }
+.node.drop { background:#2c3a66; outline:1px dashed var(--accent); }
+#tree.dragging { min-height:60px; }
+#ctx { position:fixed; z-index:50; min-width:170px; background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:4px; box-shadow:0 6px 20px #0008; }
+.ctx-item { padding:5px 10px; border-radius:4px; cursor:pointer; }
+.ctx-item:hover { background:var(--line); }
