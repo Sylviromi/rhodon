@@ -13,8 +13,10 @@ import { headingPosition } from './headings.js';
 import { tagExtensions } from './tags.js';
 import { externalLinkExtensions } from './external-links.js';
 import { emojiPlugin } from './emoji.js';
+import themes from './themes.json';
+import { themeVars, mix, orderBySimilarity, tierOf } from './theme.js';
 import { marked } from 'marked';
-import { ICON, flatten, connectors } from './tree.js';
+import { ICON, flatten, connectors, toneStyle, setTheme } from './tree.js';
 import { editingKeymap } from './editing.js';
 import { tableField, tableKeymap } from './tables.js';
 import { markdownBrackets, markdownPairing } from './pairing.js';
@@ -63,16 +65,44 @@ $('resizer').onpointerdown = (e) => {
 };
 $('resizer').ondblclick = () => { setSide(270); localStorage.setItem('sidebar', 270); };
 
+let glowFrame = 0;
+document.addEventListener('pointermove', (e) => {
+  const el = e.target.closest?.('button, .node, .hit, .ctx-item, .sw-item');
+  if (!el || glowFrame) return;
+  glowFrame = requestAnimationFrame(() => {
+    glowFrame = 0;
+    const r = el.getBoundingClientRect(), k = r.width / el.offsetWidth || 1;
+    el.style.setProperty('--mx', Math.round((e.clientX - r.left) / k) + 'px');
+    el.style.setProperty('--my', Math.round((e.clientY - r.top) / k) + 'px');
+  });
+});
+
 const LABELS = { small: 'Small', normal: 'Normal', large: 'Large', huge: 'Extra large' };
-const applyScale = () => { document.documentElement.style.zoom = SCALES[settings.scale] ?? 1; };
+const dark = matchMedia('(prefers-color-scheme: dark)');
+const THEME_NAMES = ['dark', 'mid', 'light'].flatMap((k) => orderBySimilarity(Object.keys(themes).filter((n) => tierOf(themes[n][0]) === k), themes));
+const applyTheme = (name, auto = settings.theme === 'system' || !themes[settings.theme]) => {
+  name ||= settings.theme;
+  const { vars, dark: isDark, onDark } = themeVars(themes[auto ? (dark.matches ? 'Catppuccin Mocha' : 'Catppuccin Latte') : name]);
+  const st = document.documentElement.style;
+  for (const [k, v] of Object.entries(vars)) st.setProperty(k, v);
+  document.documentElement.dataset.on = onDark ? 'dark' : 'light';
+  setTheme(isDark ? 'dark' : 'light');
+};
+dark.onchange = () => { applyTheme(); renderTree(); };
+applyTheme();
+const applyScale = () => { const z = SCALES[settings.scale] ?? 1; T?.webview?.getCurrentWebview().setZoom(z).catch(() => { document.documentElement.style.zoom = z === 1 ? '' : z; }); };
 applyScale();
 const spellCompartment = new Compartment();
 
 // ---------- modal helpers ----------
 function modal(html, onMount) {
   $('modal-card').innerHTML = html;
+  $('modal').classList.remove('closing');
   $('modal').hidden = false;
-  const close = () => { $('modal').hidden = true; $('modal-card').innerHTML = ''; };
+  const close = () => {
+    const m = $('modal'); m.classList.add('closing');
+    setTimeout(() => { if (m.classList.contains('closing')) { m.hidden = true; m.classList.remove('closing'); $('modal-card').innerHTML = ''; } }, 140);
+  };
   $('modal').onmousedown = (e) => { if (e.target === $('modal')) close(); };
   onMount?.(close);
   return close;
@@ -155,7 +185,7 @@ function renderTree() {
     const row = document.createElement('div');
     row.draggable = true;
     if (r.kind === 'dir') {
-      row.className = 'node folder' + (r.open ? ' open' : ''); row.style.setProperty('--h', r.hue);
+      row.className = 'node folder' + (r.open ? ' open' : ''); row.style.cssText = toneStyle(r.hue);
       row.innerHTML = `${connectors(r)}${ICON.chev}${r.open ? ICON.folderOpen : ICON.folder}<span class="name">${esc(r.name)}</span>`;
       row.onclick = () => { r.open ? openFolders.delete(r.key) : openFolders.add(r.key); saveOpen(); renderTree(); };
       row.oncontextmenu = (e) => ctxMenu(e, { dir: r.path });
@@ -266,16 +296,16 @@ async function deleteDir(d) {
 
 // ---------- editor ----------
 const hl = HighlightStyle.define([
-  { tag: t.heading1, fontSize: '1.5em', fontWeight: 'bold', color: '#e6e8ee' },
-  { tag: t.heading2, fontSize: '1.3em', fontWeight: 'bold', color: '#e6e8ee' },
-  { tag: t.heading3, fontSize: '1.15em', fontWeight: 'bold', color: '#e6e8ee' },
+  { tag: t.heading1, fontSize: '1.5em', fontWeight: 'bold', color: 'var(--head)' },
+  { tag: t.heading2, fontSize: '1.3em', fontWeight: 'bold', color: 'var(--head)' },
+  { tag: t.heading3, fontSize: '1.15em', fontWeight: 'bold', color: 'var(--head)' },
   { tag: [t.heading4, t.heading5, t.heading6], fontWeight: 'bold' },
   { tag: t.strong, fontWeight: 'bold' },
   { tag: t.emphasis, fontStyle: 'italic' },
   { tag: t.strikethrough, textDecoration: 'line-through' },
-  { tag: [t.link, t.url], color: '#7c9cff' },
-  { tag: t.monospace, color: '#e0a96d' },
-  { tag: [t.processingInstruction, t.meta, t.quote], color: '#8b909a' },
+  { tag: [t.link, t.url], color: 'var(--accent)' },
+  { tag: t.monospace, color: 'var(--code-fg)' },
+  { tag: [t.processingInstruction, t.meta, t.quote], color: 'var(--muted)' },
 ]);
 
 async function followWikilink(name) {
@@ -459,16 +489,72 @@ $('btn-invite').onclick = async () => {
 $('btn-settings').onclick = async () => {
   const info = await inv('app_state');
   const toggle = (id, title, desc, on) => `<label class="set-row"><span><b>${title}</b><small>${desc}</small></span><input type="checkbox" class="switch" id="${id}" ${on ? 'checked' : ''}></label>`;
-  modal(`<div class="set-head"><h3>Settings</h3><button id="s-x" class="icon" title="Close" aria-label="Close"><svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></button></div>
+  const MOON = '<svg viewBox="0 0 24 24" width="13" height="13"><path fill="currentColor" d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.389 5.389 0 0 1-4.4 2.26 5.403 5.403 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1z"/></svg>';
+  const SUN = '<svg viewBox="0 0 24 24" width="13" height="13"><circle cx="12" cy="12" r="5" fill="currentColor"/><path stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 1.5v2.5M12 20v2.5M1.5 12H4M20 12h2.5M4.6 4.6l1.8 1.8M17.6 17.6l1.8 1.8M4.6 19.4l1.8-1.8M17.6 6.4l1.8-1.8"/></svg>';
+  const isAuto = () => settings.theme === 'system' || !themes[settings.theme];
+  const autoName = () => (dark.matches ? 'Catppuccin Mocha' : 'Catppuccin Latte');
+  const tile = (name, label, kind) => {
+    const [bg, fg, , , ...pal] = themes[name];
+    const border = mix(bg, fg, 0.25);
+    return `<div class="tp-item" data-n="${esc(label === 'System' ? 'system' : name)}" style="background:${bg};color:${fg};border-color:${border}"><span class="tp-dots">${pal.slice(0, 5).map((c) => `<i style="background:${c}"></i>`).join('')}<span class="tp-kind">${kind}</span></span><span class="tp-name">${esc(label)}</span></div>`;
+  };
+  const kindOf = (n) => (themeVars(themes[n]).dark ? MOON : SUN);
+  const X = '<svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>';
+  modal(`<div class="set-split no-themes"><div class="set-left">
+    <div class="set-head"><h3>Settings</h3><span class="muted" style="font-size:12px;margin-left:auto;margin-right:10px">Esc to close</span><button id="s-x" class="icon" title="Close" aria-label="Close">${X}</button></div>
     <div class="set-sec">Profile</div>
     <div class="set-group"><label class="set-row"><span><b>Name</b><small>Shown on your cursor to collaborators</small></span><input id="s-name" value="${esc(me.name)}"></label></div>
     <div class="set-sec">Appearance</div>
-    <div class="set-group"><div class="set-row"><span><b>Interface size</b><small>Scales the whole app</small></span><div class="seg" id="s-scale">${Object.keys(SCALES).map((k) => `<button data-k="${k}" class="${k === settings.scale ? 'on' : ''}">${LABELS[k]}</button>`).join('')}</div></div></div>
+    <div class="set-group"><div class="set-row"><span><b>Theme</b><small>Click to show or hide the list</small></span><div id="s-cur"></div></div><div class="set-row"><span><b>Interface size</b><small>Scales the whole app</small></span><div class="seg" id="s-scale">${Object.keys(SCALES).map((k) => `<button data-k="${k}" class="${k === settings.scale ? 'on' : ''}">${LABELS[k]}</button>`).join('')}</div></div></div>
     <div class="set-sec">Editor</div>
     <div class="set-group">${toggle('s-words', 'Word count', 'Show the number of words in the status bar', settings.words)}${toggle('s-spell', 'Spell check', 'Underline misspelled words while typing', settings.spellcheck)}</div>
     <div class="set-sec">Vault</div>
-    <div class="set-group"><div class="set-row"><span><b>Location</b><small class="mono">${esc(info.vault?.path || '')}</small></span></div><div class="set-row"><span><b>Id</b><small class="mono">${esc(info.vault?.id || '')}</small></span></div></div>`, (close) => {
-    $('s-x').onclick = close;
+    <div class="set-group"><div class="set-row"><span><b>Location</b><small class="mono">${esc(info.vault?.path || '')}</small></span></div><div class="set-row"><span><b>Id</b><small class="mono">${esc(info.vault?.id || '')}</small></span></div></div>
+  </div><div class="set-right">
+    <div class="tp-bar"><input id="tp-q" placeholder="Search themes..." autocomplete="off" spellcheck="false"><div class="seg" id="tp-kind"><button data-k="all" class="on">All</button><button data-k="dark">Dark</button><button data-k="mid">Mid</button><button data-k="light">Light</button></div></div>
+    <div id="tp-list"></div>
+  </div></div>`, (close) => {
+    let shown = null, query = '', kindF = 'all';
+    const draw = () => {
+      const q = query.toLowerCase();
+      const ok = (n) => n.toLowerCase().includes(q);
+      const group = (title, k) => { if (kindF !== 'all' && kindF !== k) return ''; const l = THEME_NAMES.filter((n) => ok(n) && tierOf(themes[n][0]) === k); return l.length ? `<div class="tp-sec">${title}</div><div class="tp-grid">${l.map((n) => tile(n, n, kindOf(n))).join('')}</div>` : ''; };
+      $('tp-list').innerHTML = (!q || 'system'.includes(q) ? `<div class="tp-grid">${tile(autoName(), 'System', MOON + SUN)}</div>` : '') + group('Dark', 'dark') + group('Mid', 'mid') + group('Light', 'light') || '<div class="muted" style="padding:16px">No match</div>';
+      mark();
+    };
+    const mark = () => {
+      const on = shown ?? (isAuto() ? 'system' : settings.theme);
+      $('tp-list').querySelectorAll('.tp-item').forEach((x) => x.classList.toggle('on', x.dataset.n === on));
+      const n = isAuto() ? autoName() : settings.theme;
+      $('s-cur').innerHTML = tile(n, isAuto() ? 'System' : n, isAuto() ? MOON + SUN : kindOf(n));
+    };
+    const preview = (n) => { shown = n; applyTheme(n === 'system' ? undefined : n, n === 'system'); renderTree(); mark(); };
+    const keep = (n) => { settings.theme = n; saveSettings(settings); shown = null; applyTheme(); renderTree(); mark(); };
+    const revert = () => { if (shown !== null) { shown = null; applyTheme(); renderTree(); } };
+    const items = () => [...$('tp-list').querySelectorAll('.tp-item')];
+    const end = () => { revert(); document.removeEventListener('keydown', onKey, true); close(); };
+    function onKey(e) {
+      if ($('modal').hidden || $('modal').classList.contains('closing')) { revert(); document.removeEventListener('keydown', onKey, true); return; }
+      if (e.key === 'Escape') { e.preventDefault(); end(); return; }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const l = items(); if (!l.length) return;
+        const i = l.findIndex((x) => x.classList.contains('on'));
+        const j = Math.min(l.length - 1, Math.max(0, i + (e.key === 'ArrowDown' ? 2 : -2)));
+        preview(l[j].dataset.n);
+        $('tp-list').querySelector('.tp-item.on')?.scrollIntoView({ block: 'nearest' });
+      } else if (e.key === 'Enter' && shown !== null && e.target.tagName !== 'BUTTON') { e.preventDefault(); keep(shown); }
+      else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !['INPUT', 'TEXTAREA'].includes(e.target.tagName)) $('tp-q').focus();
+    }
+    document.addEventListener('keydown', onKey, true);
+    $('s-x').onclick = end;
+    $('s-cur').onclick = () => { const h = document.querySelector('.set-split').classList.toggle('no-themes'); if (!h) $('tp-q').focus(); };
+    $('tp-q').oninput = () => { query = $('tp-q').value.trim(); draw(); };
+    document.querySelectorAll('#tp-kind button').forEach((b) => b.onclick = () => {
+      kindF = b.dataset.k; document.querySelectorAll('#tp-kind button').forEach((x) => x.classList.toggle('on', x === b)); draw();
+    });
+    $('tp-list').onclick = (e) => { const it = e.target.closest('.tp-item'); if (it) keep(it.dataset.n); };
+    draw();
     document.querySelectorAll('#s-scale button').forEach((b) => b.onclick = () => {
       settings.scale = b.dataset.k; saveSettings(settings); applyScale();
       document.querySelectorAll('#s-scale button').forEach((x) => x.classList.toggle('on', x === b));
