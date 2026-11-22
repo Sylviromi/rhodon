@@ -40,4 +40,18 @@ const press = (view, key, mods = {}) => view.contentDOM.dispatchEvent(
   view.destroy();
 }
 
+// --- duplicate lines ---
+{
+  const view = make('a\nb', 2);
+  press(view, 'ArrowUp', { altKey: true, shiftKey: true });
+  assert.equal(view.state.doc.toString(), 'a\nb\nb', 'Shift+Alt+Up duplicates upwards');
+  view.destroy();
+}
+{
+  const view = make('a\nb', 0);
+  press(view, 'ArrowDown', { altKey: true, shiftKey: true });
+  assert.equal(view.state.doc.toString(), 'a\na\nb', 'Shift+Alt+Down duplicates downwards');
+  view.destroy();
+}
+
 console.log('editing tests passed');
