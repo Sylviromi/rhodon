@@ -16,6 +16,7 @@ import { emojiPlugin } from './emoji.js';
 import themes from './themes.json';
 import { themeVars, mix, orderBySimilarity, tierOf } from './theme.js';
 import { marked } from 'marked';
+import { get as getEmoji, has as hasEmoji } from 'node-emoji';
 import { ICON, flatten, connectors, toneStyle, setTheme } from './tree.js';
 import { editingKeymap } from './editing.js';
 import { tableField, tableKeymap } from './tables.js';
@@ -243,8 +244,9 @@ function ctxMenu(e, target) {
     m.appendChild(it);
   }
   m.hidden = false;
-  m.style.left = Math.min(e.clientX, innerWidth - 190) + 'px';
-  m.style.top = Math.min(e.clientY, innerHeight - items.length * 28 - 10) + 'px';
+  const k = side.getBoundingClientRect().width / side.offsetWidth || 1;
+  m.style.left = Math.min(e.clientX, innerWidth - 190 * k) / k + 'px';
+  m.style.top = Math.min(e.clientY, innerHeight - (items.length * 28 + 10) * k) / k + 'px';
 }
 const closeCtx = () => { $('ctx').hidden = true; };
 document.addEventListener('mousedown', (e) => { if (!$('ctx').contains(e.target)) closeCtx(); });
@@ -339,7 +341,27 @@ const [tagPlugin, tagClick] = tagExtensions((name) => {
   $('q').focus();
 });
 
-marked.use({ renderer: { html: ({ text }) => esc(text) } });
+marked.use({
+  renderer: { html: ({ text }) => esc(text) },
+  extensions: [
+    {
+      name: 'wikilink', level: 'inline',
+      start: (src) => src.indexOf('[['),
+      tokenizer(src) { const m = /^\[\[([^\]\n]+)\]\]/.exec(src); return m && { type: 'wikilink', raw: m[0], link: m[1] }; },
+      renderer({ link }) {
+        const { note, section, alias } = parseWikiLink(link);
+        const label = alias || [note, section].filter(Boolean).join(' > ');
+        return `<a class="wikilink" data-wiki="${esc(link)}">${esc(label)}</a>`;
+      },
+    },
+    {
+      name: 'emoji', level: 'inline',
+      start: (src) => src.search(/:[a-z0-9_+-]+:/i),
+      tokenizer(src) { const m = /^:([a-z0-9_+-]+):/i.exec(src); const c = m && hasEmoji(m[1].toLowerCase()) && getEmoji(m[1].toLowerCase()); return c ? { type: 'emoji', raw: m[0], char: c } : undefined; },
+      renderer: ({ char }) => char,
+    },
+  ],
+});
 let previewOn = false;
 function renderPreview(doc) {
   if (!previewOn) return;
