@@ -13,6 +13,8 @@ import { headingPosition } from './headings.js';
 import { tagExtensions } from './tags.js';
 import { externalLinkExtensions } from './external-links.js';
 import { emojiPlugin } from './emoji.js';
+import { marked } from 'marked';
+import { ICON, flatten, connectors } from './tree.js';
 import { editingKeymap } from './editing.js';
 import { tableField, tableKeymap } from './tables.js';
 import { markdownBrackets, markdownPairing } from './pairing.js';
@@ -119,36 +121,39 @@ const saveOpen = () => localStorage.setItem('open', JSON.stringify([...openFolde
 const joinPath = (dir, name) => (dir ? dir + '/' : '') + name;
 const call = async (cmd, args) => { try { await inv(cmd, args); await refreshFiles(); return true; } catch (e) { alert(e); return false; } };
 
+function dragGhost(e, row) {
+  const g = row.cloneNode(true);
+  g.querySelector('.indent')?.remove();
+  g.classList.remove('sel');
+  g.style.cssText = 'position:fixed;top:-100px;left:0;width:200px;background:var(--panel)';
+  document.body.appendChild(g);
+  e.dataTransfer.setDragImage(g, 10, 14);
+  setTimeout(() => g.remove());
+}
+
 function renderTree() {
   const el = $('tree'); el.innerHTML = '';
-  const walk = (node, prefix, depth) => {
-    for (const d of Object.keys(node.dirs).sort()) {
-      const key = prefix + d + '/', path = key.slice(0, -1);
-      const open = openFolders.has(key);
-      const row = document.createElement('div');
-      row.className = 'node folder'; row.style.paddingLeft = 6 + depth * 14 + 'px';
-      row.draggable = true;
-      row.innerHTML = `<span class="name">${open ? 'v' : '>'} ${esc(d)}</span>`;
-      row.onclick = () => { open ? openFolders.delete(key) : openFolders.add(key); saveOpen(); renderTree(); };
-      row.oncontextmenu = (e) => ctxMenu(e, { dir: path });
-      row.ondragstart = (e) => { drag = { dir: path }; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', path); };
-      dropTarget(row, path);
-      el.appendChild(row);
-      if (open) walk(node.dirs[d], key, depth + 1);
-    }
-    for (const f of node.files.sort((a, b) => a.path.localeCompare(b.path))) {
-      const row = document.createElement('div');
-      row.className = 'node' + (cur?.id === f.id ? ' sel' : ''); row.style.paddingLeft = 6 + depth * 14 + 'px';
-      row.draggable = true;
-      row.innerHTML = `<span class="name">${esc(baseName(f.path))}</span>`;
+  for (const r of flatten(buildTree(), openFolders)) {
+    const row = document.createElement('div');
+    row.draggable = true;
+    if (r.kind === 'dir') {
+      row.className = 'node folder' + (r.open ? ' open' : ''); row.style.setProperty('--h', r.hue);
+      row.innerHTML = `${connectors(r)}${ICON.chev}${r.open ? ICON.folderOpen : ICON.folder}<span class="name">${esc(r.name)}</span>`;
+      row.onclick = () => { r.open ? openFolders.delete(r.key) : openFolders.add(r.key); saveOpen(); renderTree(); };
+      row.oncontextmenu = (e) => ctxMenu(e, { dir: r.path });
+      row.ondragstart = (e) => { drag = { dir: r.path }; e.dataTransfer.effectAllowed = 'move'; dragGhost(e, row); e.dataTransfer.setData('text/plain', r.path); };
+      dropTarget(row, r.path);
+    } else {
+      const f = r.file;
+      row.className = 'node file' + (cur?.id === f.id ? ' sel' : '');
+      row.innerHTML = `${connectors(r)}${ICON.note}<span class="name">${esc(baseName(f.path))}</span>`;
       row.onclick = () => openFile(f.id);
       row.oncontextmenu = (e) => ctxMenu(e, { file: f });
-      row.ondragstart = (e) => { drag = { file: f }; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', f.path); };
-      dropTarget(row, prefix.slice(0, -1));
-      el.appendChild(row);
+      row.ondragstart = (e) => { drag = { file: f }; e.dataTransfer.effectAllowed = 'move'; dragGhost(e, row); e.dataTransfer.setData('text/plain', f.path); };
+      dropTarget(row, r.dir);
     }
-  };
-  walk(buildTree(), '', 0);
+    el.appendChild(row);
+  }
 }
 
 function dropTarget(el, destDir) {
@@ -286,6 +291,28 @@ const [tagPlugin, tagClick] = tagExtensions((name) => {
   $('q').focus();
 });
 
+marked.use({ renderer: { html: ({ text }) => esc(text) } });
+let previewOn = false;
+function renderPreview(doc) {
+  if (!previewOn) return;
+  const text = doc ? doc.toString() : cur?.view?.state.doc.toString() ?? '';
+  const withWiki = text.replace(/\[\[([^\]|#]+)(?:[^\]]*?)(?:\|([^\]]+))?\]\]/g, (_, n, a) => `<a data-wiki="${esc(n.trim())}">${esc((a || n).trim())}</a>`);
+  $('preview').innerHTML = '<div class="md">' + marked.parse(withWiki) + '</div>';
+}
+$('preview').onclick = (e) => {
+  const a = e.target.closest('a'); if (!a) return;
+  e.preventDefault();
+  if (a.dataset.wiki) { setPreview(false); followWikilink(a.dataset.wiki); }
+  else if (/^(https?:|mailto:)/.test(a.getAttribute('href') || '')) inv('open_url', { url: a.getAttribute('href') });
+};
+function setPreview(on) {
+  previewOn = on;
+  $('preview').hidden = !on; $('editor').hidden = on;
+  $('btn-preview').classList.toggle('on', on);
+  if (on) renderPreview(); else cur?.view?.focus();
+}
+$('btn-preview').onclick = () => setPreview(!previewOn);
+
 function renderCount(doc) {
   const text = doc ? doc.toString() : cur?.view ? cur.view.state.doc.toString() : '';
   if (!settings.words || !text.trim()) { $('count').textContent = ''; return; }
@@ -333,12 +360,13 @@ async function openFile(id) {
         closeBrackets(), markdownBrackets, markdownPairing, autocompletion({ override: [wikiComplete] }),
         wikiPlugin, wikiClick, tagPlugin, tagClick, extLinkPlugin, extLinkClick, emojiPlugin, taskPlugin, taskKeymap, editingKeymap, tableField, tableKeymap,
         spellCompartment.of(EditorView.contentAttributes.of(spellcheckAttrs(settings.spellcheck))),
-        EditorView.updateListener.of((u) => { if (u.docChanged) renderCount(u.state.doc); }),
+        EditorView.updateListener.of((u) => { if (u.docChanged) { renderCount(u.state.doc); renderPreview(u.state.doc); } }),
         yCollab(ytext, awareness, { undoManager: undo }),
       ],
     }),
   });
-  mine.view.focus();
+  renderPreview();
+  if (!previewOn) mine.view.focus();
   renderPeers();
   renderCount(mine.view.state.doc);
 }
@@ -393,7 +421,6 @@ document.addEventListener('keydown', (e) => {
 });
 
 // ---------- invite / settings ----------
-$('new').onclick = () => newFile();
 $('btn-vaults').onclick = async () => {
   const vs = await inv('list_vaults');
   modal(`<h3>Vaults</h3>${vs.map((v, i) => `<button class="vault-row${v.active ? ' primary' : ''}" data-i="${i}" title="${esc(v.path)}">${esc(v.name || v.path)}</button>`).join('')}<div class="row" style="margin-top:12px;justify-content:flex-end"><button id="v-new">New or join vault…</button></div>`, (close) => {
@@ -460,7 +487,7 @@ async function listen() {
 async function showApp() {
   $('welcome').hidden = true; $('app').hidden = false;
   const info = await inv('app_state');
-  $('vaultinfo').textContent = `${info.vault.path}  |  ${info.vault.server ? 'sync: ' + info.vault.server : 'local only (no server)'}`;
+  $('vaultinfo').textContent = info.vault.path;
   if (!info.vault.server) { netState = { online: false, msg: 'local only' }; renderNet(); }
   await listen();
   await refreshFiles();
