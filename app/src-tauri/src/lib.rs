@@ -166,6 +166,57 @@ fn open_url(url: String) -> R<()> {
     open::that(url).map_err(e)
 }
 
+#[derive(Serialize)]
+struct NoteOutline {
+    path: String,
+    headings: Vec<String>,
+}
+
+fn headings(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut fence: Option<char> = None;
+    for line in text.lines() {
+        let t = line.trim_start();
+        if t.starts_with("```") || t.starts_with("~~~") {
+            let ch = t.chars().next().unwrap();
+            match fence {
+                None => fence = Some(ch),
+                Some(f) if f == ch => fence = None,
+                _ => {}
+            }
+            continue;
+        }
+        if fence.is_some() {
+            continue;
+        }
+        let hashes = t.chars().take_while(|c| *c == '#').count();
+        if hashes == 0 || hashes > 6 {
+            continue;
+        }
+        let rest = t[hashes..].trim_start();
+        if rest.is_empty() {
+            continue;
+        }
+        let heading = rest.trim_end_matches('#').trim();
+        if !heading.is_empty() {
+            out.push(heading.to_string());
+        }
+    }
+    out
+}
+
+#[tauri::command]
+async fn note_index(st: State<'_, AppState>) -> R<Vec<NoteOutline>> {
+    with_vault(&st, |v, _| {
+        let mut out = Vec::new();
+        for (id, path) in v.entries() {
+            out.push(NoteOutline { path, headings: headings(&v.text(&id)) });
+        }
+        Ok(out)
+    })
+    .await
+}
+
 fn vault_dir(app: &AppHandle, main: &str, name: &str) -> R<PathBuf> {
     let name = name.trim();
     if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']) {
@@ -351,7 +402,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
-            app_state, net_state, default_dir, invite_name, open_url, list_vaults, switch_vault, create_vault, join_vault, list_files, open_doc, doc_update, aware_update, create_file, rename_file, delete_file, create_dir, rename_dir, delete_dir, list_dirs, search, invite, debug_log
+            app_state, net_state, default_dir, invite_name, open_url, note_index, list_vaults, switch_vault, create_vault, join_vault, list_files, open_doc, doc_update, aware_update, create_file, rename_file, delete_file, create_dir, rename_dir, delete_dir, list_dirs, search, invite, debug_log
         ])
         .build(tauri::generate_context!())
         .expect("error building app")

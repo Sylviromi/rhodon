@@ -7,6 +7,25 @@ export function headingSlug(text) {
     .replace(/^-+|-+$/g, '');
 }
 
+export function headingsIn(state) {
+  const out = [];
+  let fence = null;
+  for (let n = 1; n <= state.doc.lines; n++) {
+    const text = state.doc.line(n).text;
+    const fenceMark = /^ {0,3}(`{3,}|~{3,})/.exec(text);
+    if (fenceMark) {
+      const ch = fenceMark[1][0];
+      if (fence === null) fence = ch;
+      else if (fence === ch) fence = null;
+      continue;
+    }
+    if (fence !== null) continue;
+    const m = /^ {0,3}#{1,6}[ \t]+(.*?)[ \t]*#*[ \t]*$/.exec(text);
+    if (m && m[1].trim() !== '') out.push(m[1].trim());
+  }
+  return out;
+}
+
 export function headingPosition(state, section) {
   const want = section.trim();
   if (!want) return null;

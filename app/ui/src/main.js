@@ -15,6 +15,8 @@ import { externalLinkExtensions } from './external-links.js';
 import { emojiPlugin } from './emoji.js';
 import { editingKeymap } from './editing.js';
 import { tablePlugin, tableKeymap } from './tables.js';
+import { autocompletion } from '@codemirror/autocomplete';
+import { wikiCompletion } from './completions.js';
 import { loadSettings, saveSettings, countWords, spellcheckAttrs } from './settings.js';
 
 const T = window.__TAURI__;
@@ -32,6 +34,11 @@ localStorage.setItem('name', me.name);
 
 let files = [];
 let cur = null;
+let noteIndex = [];
+
+async function refreshIndex() {
+  try { noteIndex = await inv('note_index'); } catch {}
+}
 let openFolders = new Set(JSON.parse(localStorage.getItem('open') || '[]'));
 let netState = { online: false, msg: 'starting' };
 const settings = loadSettings();
@@ -195,6 +202,7 @@ async function refreshFiles() {
     else { cur.path = f.path; $('title').textContent = f.path; }
   }
   renderTree();
+  refreshIndex();
 }
 
 async function newFile(prefill = '') {
@@ -265,6 +273,7 @@ async function followWikilink(name) {
   }
 }
 
+const wikiComplete = wikiCompletion({ getIndex: () => noteIndex, getPath: () => cur?.path });
 const [wikiPlugin, wikiClick] = wikiLinkExtensions(followWikilink);
 const [extLinkPlugin, extLinkClick] = externalLinkExtensions((url) => inv('open_url', { url }));
 const [tagPlugin, tagClick] = tagExtensions((name) => {
@@ -317,6 +326,7 @@ async function openFile(id) {
       extensions: [
         keymap.of([...yUndoManagerKeymap, ...defaultKeymap, indentWithTab]),
         drawSelection(), EditorView.lineWrapping, markdownSupport, syntaxHighlighting(hl),
+        autocompletion({ override: [wikiComplete] }),
         wikiPlugin, wikiClick, tagPlugin, tagClick, extLinkPlugin, extLinkClick, emojiPlugin, taskPlugin, taskKeymap, editingKeymap, tablePlugin, tableKeymap,
         spellCompartment.of(EditorView.contentAttributes.of(spellcheckAttrs(settings.spellcheck))),
         EditorView.updateListener.of((u) => { if (u.docChanged) renderCount(u.state.doc); }),

@@ -4,9 +4,10 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "test": "node test/tasks.test.mjs && node test/wikilinks.test.mjs && node test/tags.test.mjs && node test/external-links.test.mjs && node test/headings.test.mjs && node test/emoji.test.mjs && node test/editing.test.mjs && node test/tables.test.mjs && node test/settings.test.mjs"
+    "test": "node test/tasks.test.mjs && node test/wikilinks.test.mjs && node test/tags.test.mjs && node test/external-links.test.mjs && node test/headings.test.mjs && node test/emoji.test.mjs && node test/editing.test.mjs && node test/tables.test.mjs && node test/settings.test.mjs && node test/completions.test.mjs"
   },
   "dependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
     "@codemirror/commands": "^6",
     "@codemirror/lang-markdown": "^6",
     "@codemirror/language": "^6",
