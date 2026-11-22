@@ -235,10 +235,12 @@ const hl = HighlightStyle.define([
 ]);
 
 async function followWikilink(name) {
-  const key = name.split('|')[0].trim().toLowerCase();
+  const target = name.split('|')[0].trim();
+  if (!target) return;
+  const key = target.toLowerCase();
   const f = files.find((x) => baseName(x.path).toLowerCase() === key || x.path.toLowerCase() === key + '.md');
   if (f) return openFile(f.id);
-  const id = await inv('create_file', { path: name.split('|')[0].trim() });
+  const id = await inv('create_file', { path: target });
   await refreshFiles(); openFile(id);
 }
 

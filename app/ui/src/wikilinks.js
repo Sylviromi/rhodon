@@ -6,6 +6,9 @@ import { inCodeAt, inCodeNode, treeCovers } from './markdown-syntax.js';
 
 export const wikiRe = /\[\[([^\]\n]+)\]\]/g;
 
+// "note#section|alias" -> "note#section"; an empty target is not a link.
+const targetOf = (raw) => raw.split('|')[0].trim();
+
 function escapedAt(state, pos) {
   const before = state.doc.sliceString(Math.max(0, pos - 32), pos);
   let n = 0;
@@ -19,6 +22,7 @@ export function wikiLinkAt(state, pos) {
   for (const m of line.text.matchAll(wikiRe)) {
     const from = line.from + m.index, to = from + m[0].length;
     if (pos < from || pos > to) continue;
+    if (!targetOf(m[1])) return null;
     if (escapedAt(state, from) || inCodeAt(state, from)) return null;
     return { from, to, name: m[1] };
   }
@@ -41,6 +45,7 @@ export function wikiLinkExtensions(follow) {
         const text = v.state.doc.sliceString(from, to);
         for (const m of text.matchAll(wikiRe)) {
           const start = from + m.index;
+          if (!targetOf(m[1])) continue;
           if (escapedAt(v.state, start)) continue;
           if (tree && inCodeNode(tree, start)) continue;
           r.push(deco.range(start, start + m[0].length));

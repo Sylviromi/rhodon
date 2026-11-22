@@ -21,6 +21,7 @@ const { wikiLinkAt, wikiLinkExtensions } = await import('../src/wikilinks.js');
 
 const doc = [
   '[[one]] and [[two|alias]]',
+  '[[ ]] and [[|alias]]',
   '',
   '`[[inline]]`',
   '',
@@ -50,6 +51,8 @@ assert.equal(nameAt('[[inline]]'), null, 'inline code is not a link');
 assert.equal(nameAt('[[fenced]]'), null, 'fenced code is not a link');
 assert.equal(nameAt('[[escaped]]'), null, 'escaped brackets are not a link');
 assert.equal(wikiLinkAt(view.state, doc.indexOf(' and ') + 1), null, 'plain text has no link');
+assert.equal(nameAt('[[ ]]'), null, 'empty target is not a link');
+assert.equal(nameAt('[[|alias]]'), null, 'alias without a target is not a link');
 
 const marked = [...view.contentDOM.querySelectorAll('.cm-wikilink')].map((e) => e.textContent).join('|');
 assert.ok(marked.includes('[[one]]'), 'plain wiki link rendered');
@@ -58,6 +61,8 @@ assert.ok(marked.includes('[[quoted]]'), 'blockquoted wiki link rendered');
 assert.ok(!marked.includes('[[inline]]'), 'inline code not rendered');
 assert.ok(!marked.includes('[[fenced]]'), 'fenced code not rendered');
 assert.ok(!marked.includes('[[escaped]]'), 'escaped link not rendered');
+assert.ok(!marked.includes('[[ ]]'), 'empty target not rendered');
+assert.ok(!marked.includes('[[|alias]]'), 'alias-only link not rendered');
 assert.equal(view.state.doc.toString(), doc, 'source text untouched');
 view.destroy();
 
