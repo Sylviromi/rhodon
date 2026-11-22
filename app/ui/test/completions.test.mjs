@@ -69,4 +69,36 @@ view = at('[[Alpha|');
 assert.equal(wiki({ state: view.state, pos: 8 }), null, 'no completion while typing an alias');
 view.destroy();
 
+// --- accepting a completion closes the link ---
+view = at('[[]');
+let r = wiki({ state: view.state, pos: 2 });
+let alpha = r.options.find((o) => o.label === 'Alpha');
+alpha.apply(view, alpha, r.from, 2);
+assert.equal(view.state.doc.toString(), '[[Alpha]]', 'auto-paired bracket is completed');
+assert.equal(view.state.selection.main.head, 9);
+view.destroy();
+
+view = at('[[');
+r = wiki({ state: view.state, pos: 2 });
+alpha = r.options.find((o) => o.label === 'Alpha');
+alpha.apply(view, alpha, r.from, 2);
+assert.equal(view.state.doc.toString(), '[[Alpha]]', 'missing brackets are added');
+view.destroy();
+
+view = at('[[Alpha]]', 4);
+r = wiki({ state: view.state, pos: 4 });
+alpha = r.options.find((o) => o.label === 'Alpha');
+alpha.apply(view, alpha, r.from, 4);
+assert.equal(view.state.doc.toString(), '[[Alpha]]', 'editing a link replaces its body');
+assert.equal(view.state.selection.main.head, 9);
+view.destroy();
+
+view = at('[[Alpha#]', 8);
+r = wiki({ state: view.state, pos: 8 });
+const intro = r.options.find((o) => o.label === 'Intro');
+intro.apply(view, intro, r.from, 8);
+assert.equal(view.state.doc.toString(), '[[Alpha#Intro]]', 'heading completion completes the link');
+view.destroy();
+
+
 console.log('completion tests passed');
