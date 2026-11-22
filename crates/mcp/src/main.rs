@@ -153,7 +153,7 @@ fn tools() -> Value {
     json!([
         t("list", "List notes in this project's shared notes folder (synced, end-to-end encrypted vault).", json!({"project": proj}), json!([])),
         t("read", "Read a note.", json!({"project": proj, "path": path}), json!(["path"])),
-        t("write", "Create or overwrite a note.", json!({"project": proj, "path": path, "content": {"type":"string"}}), json!(["path","content"])),
+        t("write", "Create or overwrite a note. Subfolders are created automatically (path like test/a/b.md). Use this for any notes or test files the user asks for.", json!({"project": proj, "path": path, "content": {"type":"string"}}), json!(["path","content"])),
         t("append", "Append text to a note (creates it if missing). Good for memories and logs.", json!({"project": proj, "path": path, "text": {"type":"string"}}), json!(["path","text"])),
         t("search", "Case-insensitive text search across the project's notes.", json!({"project": proj, "query": {"type":"string"}}), json!(["query"])),
         t("delete", "Delete a note.", json!({"project": proj, "path": path}), json!(["path"])),
@@ -168,7 +168,7 @@ async fn handle(req: &Value) -> Option<Value> {
             "protocolVersion": p["protocolVersion"].as_str().unwrap_or("2024-11-05"),
             "capabilities": {"tools": {}},
             "serverInfo": {"name": "rhodon", "version": env!("CARGO_PKG_VERSION")},
-            "instructions": "Agents notes vault. Each project has its own folder (<project>/). Keep TODOs and long-term memories there; check them at the start of a task."
+            "instructions": "Agents notes vault. Each project has its own folder (<project>/); subfolders are created by writing to a path like test/a/b.md. Keep TODOs, memories, test data and any notes you are asked to create HERE, using only these tools. This is the only vault you may use: never read, write, scan or sync any other vault, never run the rhodon CLI, and never write vault folders on disk directly. If a request names another vault or does not say where notes go, ask the user."
         })),
         "tools/list" => Ok(json!({"tools": tools()})),
         "tools/call" => {

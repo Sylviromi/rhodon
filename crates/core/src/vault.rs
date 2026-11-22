@@ -63,6 +63,7 @@ pub struct Vault {
     dirty: HashSet<String>,
     changes: UnboundedSender<(String, Vec<u8>)>,
     changes_rx: Option<UnboundedReceiver<(String, Vec<u8>)>>,
+    lock_depth: usize,
 }
 
 fn rand_hex(n: usize) -> String {
@@ -210,7 +211,7 @@ impl Vault {
 
     fn new(dir: &Path, meta: Meta) -> Self {
         let (changes, rx) = unbounded_channel();
-        Vault { dir: dir.to_path_buf(), meta, docs: HashMap::new(), dirty: HashSet::new(), changes, changes_rx: Some(rx) }
+        Vault { dir: dir.to_path_buf(), meta, docs: HashMap::new(), dirty: HashSet::new(), changes, changes_rx: Some(rx), lock_depth: 0 }
     }
 
     fn track(&self, id: &str, doc: &Doc) {
@@ -275,8 +276,47 @@ impl Vault {
     }
 
     fn save_doc(&mut self, id: &str) -> Result<()> {
-        let bytes = self.full_state(id);
-        write_atomic(&Self::rdir(&self.dir).join("docs").join(format!("{id}.yrs")), &bytes)
+        self.locked(|v| {
+            v.reload(Some(id))?;
+            let bytes = v.full_state(id);
+            write_atomic(&Self::rdir(&v.dir).join("docs").join(format!("{id}.yrs")), &bytes)
+        })
+    }
+
+    /// Cross-process lock on the vault folder: the app, the MCP and the CLI can share one folder. Re-entrant.
+    fn locked<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        let held = if self.lock_depth == 0 {
+            let l = std::fs::File::create(Self::rdir(&self.dir).join("vault.lock"))?;
+            l.lock()?;
+            Some(l)
+        } else {
+            None
+        };
+        self.lock_depth += 1;
+        let r = f(self);
+        self.lock_depth -= 1;
+        drop(held);
+        r
+    }
+
+    /// Merge what other processes saved into the in-memory docs (CRDT merge, so stale state is harmless).
+    /// shortcut: meta.json (pushed/last_seq) is not merged, worst case is a redundant push or pull.
+    fn reload(&mut self, only: Option<&str>) -> Result<()> {
+        let docs = Self::rdir(&self.dir).join("docs");
+        let files: Vec<PathBuf> = match only {
+            Some(id) => vec![docs.join(format!("{id}.yrs"))],
+            None => std::fs::read_dir(&docs)?.flatten().map(|e| e.path()).collect(),
+        };
+        for p in files {
+            let id = p.file_stem().unwrap().to_string_lossy().to_string();
+            if p.extension().is_some_and(|x| x == "yrs") && valid_id(&id) {
+                if let Ok(raw) = std::fs::read(&p) {
+                    let u = Update::decode_v1(&raw)?;
+                    self.doc(&id).transact_mut().apply_update(u)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     pub fn full_state(&mut self, id: &str) -> Vec<u8> {
@@ -496,6 +536,13 @@ impl Vault {
 
     /// Fold on-disk edits into the CRDTs. Returns the paths that changed.
     pub fn scan_disk(&mut self) -> Result<Vec<String>> {
+        self.locked(|v| {
+            v.reload(None)?;
+            v.scan_disk_locked()
+        })
+    }
+
+    fn scan_disk_locked(&mut self) -> Result<Vec<String>> {
         self.flush()?;
         let mut disk = BTreeMap::new();
         walk(&self.dir, &self.dir, &mut disk)?;
@@ -539,6 +586,13 @@ impl Vault {
 
     /// Materialize the manifest + docs as files. Call after applying remote updates, never before scan_disk.
     pub fn write_disk(&mut self) -> Result<()> {
+        self.locked(|v| {
+            v.reload(None)?;
+            v.write_disk_locked()
+        })
+    }
+
+    fn write_disk_locked(&mut self) -> Result<()> {
         let mut entries = self.entries();
         let dirs = self.dirs();
         for d in dirs.iter().filter(|d| safe_path(d)) {
@@ -686,5 +740,25 @@ mod tests {
         }
         assert_eq!(a.entries(), b.entries());
         std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
+    fn two_processes_on_one_folder_do_not_conflict() {
+        let dir = std::env::temp_dir().join(format!("rhodon-two-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut a = Vault::create(&dir, None, None).unwrap();
+        let mut b = Vault::open(&dir).unwrap();
+        for i in 0..4 {
+            std::fs::write(dir.join(format!("n{i}.md")), format!("note {i}")).unwrap();
+            let (first, second) = if i % 2 == 0 { (&mut a, &mut b) } else { (&mut b, &mut a) };
+            first.scan_disk().unwrap();
+            second.scan_disk().unwrap();
+            first.write_disk().unwrap();
+            second.write_disk().unwrap();
+        }
+        assert_eq!(a.entries().len(), 4);
+        assert_eq!(a.entries(), b.entries());
+        assert!(std::fs::read_dir(&dir).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().contains("conflict")));
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

@@ -4,10 +4,10 @@ use std::path::PathBuf;
 
 const USAGE: &str = "rhodon <command>
   init <dir> [--server wss://host] [--server-secret S]   create a vault (server optional: works fully offline)
-  The server is never stored in the vault: set RHODON_SERVER (and RHODON_SERVER_SECRET) for every command that syncs.
+  Every command uses the built-in server; override with RHODON_SERVER (and RHODON_SERVER_SECRET).
   invite <dir>                           print the invite for a 2nd person/device (contains the vault key!)
   join <dir> <invite>                    join an existing vault into <dir>
-  scan <dir>                             fold on-disk edits into the vault without a server
+  scan <dir>                             fold on-disk edits into the vault and push them
   sync <dir> [--once]                    live sync (default) or one-shot push/pull
   compact <dir>                          replace the server's update history with one snapshot per doc
   status <dir>                           show vault, files and sync state";
@@ -35,6 +35,7 @@ async fn main() -> Result<()> {
         Some("scan") => {
             let mut v = open(&dir()?)?;
             println!("changed: {:?}", v.scan_disk()?);
+            sync(&v.shared(), Mode::Once, &log).await?;
         }
         Some("sync") => {
             let v = open(&dir()?)?.shared();
@@ -56,8 +57,8 @@ async fn main() -> Result<()> {
 
 fn open(dir: &std::path::Path) -> anyhow::Result<Vault> {
     let mut v = Vault::open(dir)?;
-    if let Ok(s) = std::env::var("RHODON_SERVER") {
-        v.set_server(Some(s), std::env::var("RHODON_SERVER_SECRET").ok())?;
-    }
+    let server = std::env::var("RHODON_SERVER").unwrap_or_else(|_| rhodon_core::SERVER.into());
+    let secret = std::env::var("RHODON_SERVER_SECRET").unwrap_or_else(|_| rhodon_core::SECRET.into());
+    v.set_server(Some(server), Some(secret))?;
     Ok(v)
 }
