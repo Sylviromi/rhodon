@@ -1,0 +1,14 @@
+[package]
+name = "rhodon-mcp"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "rhodon-mcp"
+path = "src/main.rs"
+
+[dependencies]
+rhodon-core.workspace = true
+anyhow.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
