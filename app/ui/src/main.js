@@ -94,7 +94,8 @@ function modal(html, onMount) {
     const m = $('modal'); m.classList.add('closing');
     setTimeout(() => { if (m.classList.contains('closing')) { m.hidden = true; m.classList.remove('closing'); $('modal-card').innerHTML = ''; } }, 140);
   };
-  $('modal').onmousedown = (e) => { if (e.target === $('modal')) close(); };
+  $('modal').onmousedown = (e) => { if (e.button === 0 && e.target === $('modal')) close(); };
+  $('modal').oncontextmenu = (e) => e.preventDefault();
   onMount?.(close);
   return close;
 }
@@ -105,7 +106,7 @@ const askText = (title, value = '') => new Promise((res) => {
     $('ask-ok').onclick = () => done(i.value.trim() || null);
     $('ask-no').onclick = () => done(null);
     i.onkeydown = (e) => { if (e.key === 'Enter') done(i.value.trim() || null); if (e.key === 'Escape') done(null); };
-    $('modal').onmousedown = (e) => { if (e.target === $('modal')) done(null); };
+    $('modal').onmousedown = (e) => { if (e.button === 0 && e.target === $('modal')) done(null); };
   });
 });
 const confirmBox = (msg) => new Promise((res) => {
