@@ -19,7 +19,8 @@ const { forceParsing } = await import('@codemirror/language');
 const { externalLinkAt, externalLinkExtensions } = await import('../src/external-links.js');
 
 const doc = [
-  '[text](https://example.com/a) and <https://autolink.example>',
+  '[text](https://example.com/a) and <https://autolink.example> and www.bare.example',
+  '[w](www.schemeless.example)',
   '[mail](mailto:a@b.c)',
   '[relative](notes/other.md)',
   '[script](javascript:alert(1))',
@@ -38,11 +39,15 @@ forceParsing(view, doc.length);
 const at = (needle) => doc.indexOf(needle) + 1;
 assert.equal(externalLinkAt(view.state, at('text'))?.url, 'https://example.com/a');
 assert.equal(externalLinkAt(view.state, at('autolink.example'))?.url, 'https://autolink.example');
+assert.equal(externalLinkAt(view.state, at('bare.example'))?.url, 'https://www.bare.example', 'www links gain https');
+assert.equal(externalLinkAt(view.state, at('schemeless.example'))?.url, 'https://www.schemeless.example');
 assert.equal(externalLinkAt(view.state, at('mailto'))?.url, 'mailto:a@b.c');
 assert.equal(externalLinkAt(view.state, at('relative')), null, 'relative links are not external');
 assert.equal(externalLinkAt(view.state, at('script')), null, 'javascript: is refused');
 assert.equal(externalLinkAt(view.state, at('ref')), null, 'reference links are not resolved');
 assert.equal(externalLinkAt(view.state, at('code.example')), null, 'code is not a link');
+assert.ok([...view.contentDOM.querySelectorAll('.cm-extlink')].some((e) => e.textContent === 'www.bare.example'), 'bare www is decorated');
+assert.ok([...view.contentDOM.querySelectorAll('.cm-extlink')].some((e) => e.textContent.includes('https://autolink.example')), 'bare https is decorated');
 
 const marked = [...view.contentDOM.querySelectorAll('.cm-extlink')].map((e) => e.textContent);
 assert.ok(marked.some((t) => t.includes('https://example.com/a')), 'inline link is decorated');

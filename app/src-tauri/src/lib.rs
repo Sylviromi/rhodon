@@ -160,10 +160,12 @@ fn invite_name(invite: String) -> Option<String> {
 
 #[tauri::command]
 fn open_url(url: String) -> R<()> {
-    if !(url.starts_with("http://") || url.starts_with("https://") || url.starts_with("mailto:")) {
+    let lower = url.to_lowercase();
+    let target = if lower.starts_with("www.") { format!("https://{url}") } else { url };
+    if !(lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("mailto:") || lower.starts_with("www.")) {
         return Err("unsupported link".into());
     }
-    open::that(url).map_err(e)
+    open::that(target).map_err(e)
 }
 
 #[derive(Serialize)]

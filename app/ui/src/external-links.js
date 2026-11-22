@@ -11,14 +11,20 @@ function urlOf(state, node) {
   return url ? state.sliceDoc(url.from, url.to) : null;
 }
 
-const isExternal = (url) => !!url && schemes.some((scheme) => url.startsWith(scheme));
+const isExternal = (url) => {
+  if (!url) return false;
+  const u = url.toLowerCase();
+  return schemes.some((scheme) => u.startsWith(scheme)) || u.startsWith('www.');
+};
+
+const normalize = (url) => (/^www\./i.test(url) ? 'https://' + url : url);
 
 // The external link under a document position, or null for relative/other links.
 export function externalLinkAt(state, pos) {
   for (let n = syntaxTree(state).resolveInner(pos, 1); n; n = n.parent) {
     if (n.name !== 'Link' && n.name !== 'URL' && n.name !== 'Autolink') continue;
     const url = urlOf(state, n);
-    if (isExternal(url)) return { from: n.from, to: n.to, url };
+    if (isExternal(url)) return { from: n.from, to: n.to, url: normalize(url) };
   }
   return null;
 }
@@ -39,7 +45,9 @@ export function externalLinkExtensions(open) {
         syntaxTree(v.state).iterate({
           from, to,
           enter: (ref) => {
-            if (ref.name !== 'Link' && ref.name !== 'Autolink') return;
+            if (ref.name !== 'Link' && ref.name !== 'Autolink' && ref.name !== 'URL') return;
+            const parent = ref.node.parent;
+            if (ref.name === 'URL' && parent && (parent.name === 'Link' || parent.name === 'Autolink')) return;
             if (!isExternal(urlOf(v.state, ref.node))) return;
             r.push(mark.range(ref.from, ref.to));
           },
