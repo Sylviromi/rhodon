@@ -67,6 +67,16 @@ fn safe_path(p: &str) -> bool {
         && !p.split('/').any(|s| s.starts_with('.'))
 }
 
+fn prune_empty(root: &Path, rel: &str, keep: &std::collections::BTreeSet<String>) {
+    let mut p = Path::new(rel).parent();
+    while let Some(d) = p.filter(|d| !d.as_os_str().is_empty()) {
+        if keep.contains(d.to_string_lossy().as_ref()) || std::fs::remove_dir(root.join(d)).is_err() {
+            break;
+        }
+        p = d.parent();
+    }
+}
+
 fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
     if let Some(d) = path.parent() {
         std::fs::create_dir_all(d)?;
@@ -347,6 +357,75 @@ impl Vault {
         self.write_disk()
     }
 
+    pub fn dirs(&mut self) -> std::collections::BTreeSet<String> {
+        let d = self.doc(MANIFEST);
+        let m = d.get_or_insert_map("dirs");
+        let txn = d.transact();
+        m.keys(&txn).map(|k| k.to_string()).collect()
+    }
+
+    fn dirs_set(&mut self, path: &str, on: bool) -> Result<()> {
+        let d = self.doc(MANIFEST);
+        let m = d.get_or_insert_map("dirs");
+        {
+            let mut txn = d.transact_mut();
+            if on {
+                m.insert(&mut txn, path.to_string(), true);
+            } else {
+                m.remove(&mut txn, path);
+            }
+        }
+        self.save_doc(MANIFEST)
+    }
+
+    pub fn create_dir(&mut self, path: &str) -> Result<()> {
+        if !safe_path(path) || path.ends_with(".md") {
+            bail!("invalid folder name");
+        }
+        if self.entries().values().any(|p| p == path) {
+            bail!("{path} is a note");
+        }
+        self.dirs_set(path, true)?;
+        self.write_disk()
+    }
+
+    /// Move a folder (and everything below it) to a new path.
+    pub fn rename_dir(&mut self, from: &str, to: &str) -> Result<()> {
+        if !safe_path(from) || !safe_path(to) || to == from || to.starts_with(&format!("{from}/")) {
+            bail!("invalid folder move");
+        }
+        let (fp, tp) = (format!("{from}/"), format!("{to}/"));
+        let entries = self.entries();
+        let moved: Vec<(String, String)> = entries.iter().filter(|(_, p)| p.starts_with(&fp)).map(|(i, p)| (i.clone(), format!("{tp}{}", &p[fp.len()..]))).collect();
+        if entries.values().any(|p| p == to || p.starts_with(&tp)) || moved.iter().any(|(_, np)| entries.values().any(|p| p == np)) {
+            bail!("{to} already exists");
+        }
+        let dirs = self.dirs();
+        for d in dirs.iter().filter(|d| *d == from || d.starts_with(&fp)) {
+            self.dirs_set(d, false)?;
+            self.dirs_set(&format!("{to}{}", &d[from.len()..]), true)?;
+        }
+        for (id, np) in moved {
+            self.manifest_set(&id, Some(&np))?;
+        }
+        self.write_disk()
+    }
+
+    pub fn delete_dir(&mut self, path: &str) -> Result<()> {
+        let fp = format!("{path}/");
+        for (id, p) in self.entries() {
+            if p.starts_with(&fp) {
+                self.manifest_set(&id, None)?;
+            }
+        }
+        for d in self.dirs() {
+            if d == path || d.starts_with(&fp) {
+                self.dirs_set(&d, false)?;
+            }
+        }
+        self.write_disk()
+    }
+
     pub fn search(&mut self, q: &str) -> Vec<(String, String, String)> {
         let q = q.to_lowercase();
         let mut out = vec![];
@@ -443,6 +522,10 @@ impl Vault {
     /// Materialize the manifest + docs as files. Call after applying remote updates, never before scan_disk.
     pub fn write_disk(&mut self) -> Result<()> {
         let mut entries = self.entries();
+        let dirs = self.dirs();
+        for d in dirs.iter().filter(|d| safe_path(d)) {
+            std::fs::create_dir_all(self.dir.join(d))?;
+        }
         let mut first: HashMap<String, String> = HashMap::new();
         for (id, p) in &entries {
             first.entry(p.clone()).or_insert(id.clone());
@@ -463,6 +546,7 @@ impl Vault {
                 if old != path && safe_path(old) && self.dir.join(old).exists() {
                     std::fs::create_dir_all(full.parent().unwrap())?;
                     std::fs::rename(self.dir.join(old), &full)?;
+                    prune_empty(&self.dir, old, &dirs);
                 }
             }
             if std::fs::read_to_string(&full).ok().as_deref() != Some(text.as_str()) {
@@ -474,6 +558,7 @@ impl Vault {
             if !entries.contains_key(&id) {
                 if safe_path(&path) {
                     let _ = std::fs::remove_file(self.dir.join(&path));
+                    prune_empty(&self.dir, &path, &dirs);
                 }
                 self.meta.synced.remove(&id);
             }
@@ -528,6 +613,23 @@ mod tests {
         let u = editor.transact().encode_diff_v1(&before);
         v.apply_ui(&id, &u).unwrap();
         assert!(v.pending().unwrap().iter().any(|p| p.doc == id));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn folders_move_and_delete() {
+        let dir = std::env::temp_dir().join(format!("rhodon-dir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut v = Vault::create(&dir, None, None).unwrap();
+        v.create_dir("a/b").unwrap();
+        assert!(dir.join("a/b").is_dir());
+        let id = v.create_file("a/b/n").unwrap();
+        v.rename_dir("a", "c").unwrap();
+        assert_eq!(v.entries()[&id], "c/b/n.md");
+        assert!(dir.join("c/b/n.md").exists() && !dir.join("a").exists());
+        assert!(v.rename_dir("c", "c/x").is_err());
+        v.delete_dir("c").unwrap();
+        assert!(v.entries().is_empty() && v.dirs().is_empty() && !dir.join("c").exists());
         std::fs::remove_dir_all(&dir).ok();
     }
 }
