@@ -116,12 +116,22 @@ const confirmBox = (msg) => new Promise((res) => {
 });
 
 // ---------- welcome ----------
-let joinMode = false;
-async function showWelcome(canGoBack = false) {
-  $('app').hidden = true; $('welcome').hidden = false;
-  $('w-back').hidden = !canGoBack;
-  $('w-back').onclick = () => location.reload();
-  $('w-path').value = await inv('default_dir');
+const vaultForm = () => `<div class="seg w-tabs"><button id="tab-create" class="on">New vault</button><button id="tab-join">Join with invite</button></div>
+    <div class="set-group">
+      <div class="set-row col"><span><b>Main folder</b><small>Where the notes are stored on this device</small></span><div class="row"><input id="w-path" placeholder="/home/you/Rhodon"><button id="w-browse">Browse</button></div></div>
+      <div class="set-row col"><span><b>Vault name</b></span><input id="w-name" value="Vault"></div>
+      <div class="set-row col" id="form-join" hidden><span><b>Invite</b><small>Paste the code you were sent</small></span><textarea id="w-invite" rows="4" placeholder="rhodon1:..."></textarea></div>
+    </div>
+    <div id="w-err" class="err"></div>
+    <div class="row w-actions"><button id="w-go" class="primary">Create vault</button></div>`;
+async function wireVaultForm() {
+  let joinMode = false;
+  const setMode = (j) => {
+    joinMode = j;
+    $('tab-create').classList.toggle('on', !j); $('tab-join').classList.toggle('on', j);
+    $('form-join').hidden = !j;
+    $('w-go').textContent = j ? 'Join vault' : 'Create vault';
+  };
   $('tab-create').onclick = () => setMode(false);
   $('tab-join').onclick = () => setMode(true);
   $('w-invite').oninput = async () => { const n = await inv('invite_name', { invite: $('w-invite').value.trim() }); if (n) $('w-name').value = n; };
@@ -135,12 +145,12 @@ async function showWelcome(canGoBack = false) {
       location.reload();
     } catch (e) { $('w-err').textContent = String(e); }
   };
+  $('w-path').value = await inv('default_dir');
 }
-function setMode(j) {
-  joinMode = j;
-  $('tab-create').classList.toggle('on', !j); $('tab-join').classList.toggle('on', j);
-  $('form-join').hidden = !j;
-  $('w-go').textContent = j ? 'Join vault' : 'Create vault';
+async function showWelcome() {
+  $('app').hidden = true; $('welcome').hidden = false;
+  $('welcome').firstElementChild.innerHTML = `<div class="set-head"><h3>Rhodon</h3></div><p class="muted w-sub">End-to-end encrypted notes. The server only ever sees ciphertext.</p>${vaultForm()}`;
+  await wireVaultForm();
 }
 
 // ---------- file tree ----------
@@ -503,21 +513,37 @@ document.addEventListener('keydown', (e) => {
 });
 
 // ---------- invite / settings ----------
+const XICON = '<svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>';
+const dlg = (title, body, onMount, side) => modal(`${side ? '<div class="set-split fit no-themes"><div class="set-left">' : ''}<div class="set-head"><h3>${title}</h3><span class="muted" style="font-size:12px;margin-left:auto;margin-right:10px">Esc to close</span><button id="d-x" class="icon" title="Close" aria-label="Close">${XICON}</button></div>${body}${side ? `</div><div class="set-right set-form">${side}</div></div>` : ''}`, (close) => {
+  const end = () => { document.removeEventListener('keydown', onKey, true); close(); };
+  function onKey(e) {
+    if ($('modal').hidden || $('modal').classList.contains('closing')) document.removeEventListener('keydown', onKey, true);
+    else if (e.key === 'Escape') { e.preventDefault(); end(); }
+  }
+  document.addEventListener('keydown', onKey, true);
+  $('d-x').onclick = end;
+  onMount(end);
+});
 $('btn-vaults').onclick = async () => {
   const vs = await inv('list_vaults');
-  modal(`<h3>Vaults</h3>${vs.map((v, i) => `<button class="vault-row${v.active ? ' primary' : ''}" data-i="${i}" title="${esc(v.path)}">${esc(v.name || v.path)}</button>`).join('')}<div class="row" style="margin-top:12px;justify-content:flex-end"><button id="v-new">New or join vault…</button></div>`, (close) => {
-    document.querySelectorAll('.vault-row').forEach((b) => b.onclick = async () => {
+  const DB = '<svg class="ico" viewBox="0 0 24 24"><path fill="currentColor" d="M2 20h20v-4H2v4zm2-3h2v2H4v-2zM2 4v4h20V4H2zm4 3H4V5h2v2zm-4 7h20v-4H2v4zm2-3h2v2H4v-2z"/></svg>';
+  const CHECK = '<svg class="vcheck" viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>';
+  const PLUS = '<svg class="ico" viewBox="0 0 24 24"><path fill="currentColor" d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6z"/></svg>';
+  dlg('Vaults', `<div class="set-group">${vs.map((v, i) => `<div class="set-row pick${v.active ? ' active' : ''}" data-i="${i}" title="${esc(v.path)}">${DB}<span><b>${esc(v.name || v.path)}</b><small class="mono">${esc(v.path)}</small></span>${v.active ? CHECK : ''}</div>`).join('')}<div class="set-row pick" id="v-new">${PLUS}<span><b>New or join vault</b><small>Create an empty vault or join one with an invite</small></span></div></div>`, (close) => {
+    document.querySelectorAll('.set-row.pick[data-i]').forEach((b) => b.onclick = async () => {
       const v = vs[b.dataset.i];
       if (!v.active) await inv('switch_vault', { path: v.path });
       location.reload();
     });
-    $('v-new').onclick = () => { close(); showWelcome(true); };
-  });
+    $('v-new').onclick = () => { document.querySelector('.set-split').classList.remove('no-themes'); $('w-name').focus(); };
+    wireVaultForm();
+  }, `<h3 class="w-h">New or join vault</h3>${vaultForm()}`);
 };
 $('btn-invite').onclick = async () => {
   const code = await inv('invite');
-  modal(`<h3>Invite</h3><p class="muted">Whoever has this can read and edit the whole vault. Send it over a private channel (it contains the encryption key).</p><div class="invite-box">${esc(code)}</div><div class="row" style="margin-top:12px;justify-content:flex-end"><button id="copy">Copy</button></div>`, () => {
-    $('copy').onclick = () => { navigator.clipboard.writeText(code); $('copy').textContent = 'Copied'; };
+  const COPY = '<svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>';
+  dlg('Invite', `<div class="set-sec">Invite code</div><div class="set-group"><div class="set-row"><span class="invite-code mono">${esc(code)}</span><button id="copy" class="icon" title="Copy" aria-label="Copy">${COPY}</button></div></div><p class="set-note">Anyone with this code can read and edit the whole vault. It contains the encryption key, so send it over a private channel.</p>`, () => {
+    $('copy').onclick = () => { navigator.clipboard.writeText(code); $('copy').title = 'Copied'; $('copy').classList.add('done'); };
   });
 };
 $('btn-settings').onclick = async () => {

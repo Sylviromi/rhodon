@@ -162,3 +162,26 @@ button:hover, .node:hover, .hit:hover, .ctx-item:hover, .sw-item:hover { backgro
 button:active, .node:active, .hit:active, .ctx-item:active, .sw-item:active { background-image:linear-gradient(var(--glow), var(--glow)), linear-gradient(var(--glow), var(--glow)); }
 #preview li:has(> .cm-task-box) { list-style:none; margin-left:-1.4em; }
 #preview .cm-task-box { vertical-align:-2px; margin-right:6px; }
+.set-row.pick { cursor:pointer; justify-content:flex-start; }
+.set-row.pick > span { flex:1; }
+.set-row.pick:hover { background:var(--hover); }
+.set-row.pick .ico { width:20px; height:20px; flex:none; color:var(--muted); }
+.set-row.pick.active .ico, .vcheck { color:var(--accent); }
+.vcheck { flex:none; }
+.invite-code { flex:1; font:12px ui-monospace, monospace; word-break:break-all; user-select:all; max-height:140px; overflow:auto; }
+.set-note { margin:10px 2px 0; color:var(--muted); font-size:12px; line-height:1.5; }
+button.icon.done { color:var(--ok); }
+#welcome .card { padding:18px 20px 22px; }
+.w-sub { margin:2px 2px 14px; }
+.w-tabs { margin:0 0 14px; }
+.w-tabs button { flex:1; padding:5px 12px; }
+.set-row.col { flex-direction:column; align-items:stretch; gap:8px; }
+.set-row.col .row input { width:auto; flex:1; }
+.set-row.col input, .set-row.col textarea { width:100%; background:var(--panel); }
+.w-actions { justify-content:flex-end; margin-top:14px; }
+.w-actions button { padding:6px 16px; }
+.set-form { padding:18px 22px 22px; overflow:auto; }
+.w-h { margin:0 0 14px; font-size:17px; }
+#modal-card:has(.set-split.fit) { height:auto; max-height:88vh; }
+.set-split.fit .set-left, .set-split.fit .set-right { overflow:visible; }
+.set-head + .set-group { margin-top:14px; }
