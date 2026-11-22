@@ -48,6 +48,21 @@ async function refreshIndex(force = false) {
 let openFolders = new Set(JSON.parse(localStorage.getItem('open') || '[]'));
 let netState = { online: false, msg: 'starting' };
 const settings = loadSettings();
+const side = document.querySelector('aside');
+const setSide = (w) => { side.style.width = Math.min(600, Math.max(180, w)) + 'px'; };
+setSide(+localStorage.getItem('sidebar') || 270);
+$('resizer').onpointerdown = (e) => {
+  e.preventDefault();
+  const r = $('resizer'), w0 = side.offsetWidth, k = side.getBoundingClientRect().width / w0 || 1, x0 = e.clientX;
+  r.setPointerCapture(e.pointerId); r.classList.add('drag'); document.body.style.userSelect = 'none';
+  r.onpointermove = (m) => setSide(w0 + (m.clientX - x0) / k);
+  r.onpointerup = () => {
+    r.onpointermove = r.onpointerup = null; r.classList.remove('drag'); document.body.style.userSelect = '';
+    localStorage.setItem('sidebar', side.offsetWidth);
+  };
+};
+$('resizer').ondblclick = () => { setSide(270); localStorage.setItem('sidebar', 270); };
+
 const LABELS = { small: 'Small', normal: 'Normal', large: 'Large', huge: 'Extra large' };
 const applyScale = () => { document.documentElement.style.zoom = SCALES[settings.scale] ?? 1; };
 applyScale();
