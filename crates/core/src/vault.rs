@@ -440,6 +440,13 @@ impl Vault {
         out
     }
 
+    #[cfg(test)]
+    fn set_text_for_test(&mut self, id: &str, s: &str) {
+        let d = self.doc(id);
+        set_text(&d, s);
+        self.dirty.insert(id.to_string());
+    }
+
     pub fn text(&mut self, id: &str) -> String {
         let d = self.doc(id);
         let t = d.get_or_insert_text("t");
@@ -536,19 +543,22 @@ impl Vault {
             self.manifest_set(&id, Some(&np))?;
             entries.insert(id, np);
         }
+        // moves first, so a note never overwrites a file that still belongs to another note
+        for (id, path) in &entries {
+            if let Some(old) = self.meta.synced.get(id) {
+                if safe_path(path) && old != path && safe_path(old) && self.dir.join(old).exists() && !self.dir.join(path).exists() {
+                    std::fs::create_dir_all(self.dir.join(path).parent().unwrap())?;
+                    std::fs::rename(self.dir.join(old), self.dir.join(path))?;
+                    prune_empty(&self.dir, old, &dirs);
+                }
+            }
+        }
         for (id, path) in &entries {
             if !safe_path(path) {
                 continue;
             }
             let full = self.dir.join(path);
             let text = self.text(id);
-            if let Some(old) = self.meta.synced.get(id) {
-                if old != path && safe_path(old) && self.dir.join(old).exists() {
-                    std::fs::create_dir_all(full.parent().unwrap())?;
-                    std::fs::rename(self.dir.join(old), &full)?;
-                    prune_empty(&self.dir, old, &dirs);
-                }
-            }
             if std::fs::read_to_string(&full).ok().as_deref() != Some(text.as_str()) {
                 write_atomic(&full, text.as_bytes())?;
             }
@@ -631,5 +641,39 @@ mod tests {
         v.delete_dir("c").unwrap();
         assert!(v.entries().is_empty() && v.dirs().is_empty() && !dir.join("c").exists());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    fn exchange(a: &mut Vault, b: &mut Vault) {
+        for id in a.doc_ids() {
+            let s = a.full_state(&id);
+            b.apply(&id, &s).unwrap();
+        }
+    }
+
+    #[test]
+    fn same_name_created_on_two_devices_keeps_both_notes() {
+        let base = std::env::temp_dir().join(format!("rhodon-cf-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (da, db) = (base.join("a"), base.join("b"));
+        let mut a = Vault::create(&da, None, None).unwrap();
+        let mut b = Vault::join(&db, &a.invite().unwrap()).unwrap();
+        let ia = a.create_file("chat").unwrap();
+        let ib = b.create_file("chat").unwrap();
+        a.set_text_for_test(&ia, "from a");
+        b.set_text_for_test(&ib, "from b");
+        exchange(&mut a, &mut b);
+        exchange(&mut b, &mut a);
+        for (v, d) in [(&mut a, &da), (&mut b, &db)] {
+            v.write_disk().unwrap();
+            assert_eq!(std::fs::read_dir(d).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "md")).count(), 2);
+            v.scan_disk().unwrap();
+            v.write_disk().unwrap();
+            let mut texts: Vec<String> = std::fs::read_dir(d).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "md")).map(|e| std::fs::read_to_string(e.path()).unwrap()).collect();
+            texts.sort();
+            assert_eq!(texts, ["from a", "from b"]);
+            assert_eq!(v.entries().len(), 2);
+        }
+        assert_eq!(a.entries(), b.entries());
+        std::fs::remove_dir_all(&base).ok();
     }
 }
