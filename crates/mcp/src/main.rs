@@ -4,8 +4,6 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-const AGENTS: &str = "*agents";
-
 fn vault_dir() -> PathBuf {
     std::env::var_os("RHODON_AGENT_VAULT")
         .map(PathBuf::from)
@@ -13,7 +11,7 @@ fn vault_dir() -> PathBuf {
 }
 
 fn open(dir: &Path) -> Result<Vault> {
-    let mut v = Vault::open(dir).context("agent vault missing: run `rhodon-mcp join <invite>` once")?;
+    let mut v = Vault::open(dir).context("agent vault missing: run `rhodon-mcp init` once")?;
     v.set_server(Some(rhodon_core::SERVER.into()), Some(rhodon_core::SECRET.into()))?;
     Ok(v)
 }
@@ -59,12 +57,12 @@ fn files_under(root: &Path, dir: &Path, out: &mut Vec<(String, u64)>) {
 
 fn run_tool(name: &str, a: &Value, dir: &Path) -> Result<String> {
     let proj = project(a)?;
-    let base = dir.join(AGENTS).join(if proj == "*" { "" } else { &proj });
+    let base = dir.join(if proj == "*" { "" } else { &proj });
     let file = |a: &Value| -> Result<PathBuf> { Ok(base.join(rel_path(a["path"].as_str().context("path required")?)?)) };
     match name {
         "list" => {
             if proj == "*" {
-                let mut names: Vec<String> = std::fs::read_dir(&base).into_iter().flatten().flatten().filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().into()).collect();
+                let mut names: Vec<String> = std::fs::read_dir(&base).into_iter().flatten().flatten().filter(|e| e.path().is_dir() && !e.file_name().to_string_lossy().starts_with('.')).map(|e| e.file_name().to_string_lossy().into()).collect();
                 names.sort();
                 return Ok(format!("projects: {}", names.join(", ")));
             }
@@ -132,7 +130,7 @@ async fn call_tool(name: &str, args: &Value) -> Result<String> {
 }
 
 fn tools() -> Value {
-    let proj = json!({"type":"string","description":"project folder under *agents/ (default: current directory name); \"*\" with list shows all projects"});
+    let proj = json!({"type":"string","description":"project folder in the agents vault (default: current directory name); \"*\" with list shows all projects"});
     let path = json!({"type":"string","description":"note path inside the project, e.g. TODO.md or memory/decisions.md"});
     let t = |n: &str, d: &str, props: Value, req: Value| json!({"name": n, "description": d, "inputSchema": {"type":"object","properties": props,"required": req}});
     json!([
@@ -153,7 +151,7 @@ async fn handle(req: &Value) -> Option<Value> {
             "protocolVersion": p["protocolVersion"].as_str().unwrap_or("2024-11-05"),
             "capabilities": {"tools": {}},
             "serverInfo": {"name": "rhodon", "version": env!("CARGO_PKG_VERSION")},
-            "instructions": "Shared notes vault. Each project has its own folder (*agents/<project>/). Keep TODOs and long-term memories there; check them at the start of a task."
+            "instructions": "Agents notes vault. Each project has its own folder (<project>/). Keep TODOs and long-term memories there; check them at the start of a task."
         })),
         "tools/list" => Ok(json!({"tools": tools()})),
         "tools/call" => {
@@ -175,6 +173,16 @@ async fn handle(req: &Value) -> Option<Value> {
 #[tokio::main]
 async fn main() -> Result<()> {
     let a: Vec<String> = std::env::args().collect();
+    if a.get(1).map(String::as_str) == Some("init") {
+        let dir = vault_dir();
+        std::fs::create_dir_all(&dir)?;
+        let mut v = Vault::create(&dir, Some(rhodon_core::SERVER.into()), Some(rhodon_core::SECRET.into()))?;
+        v.scan_disk()?;
+        let inv = v.invite()?;
+        sync(&v.shared(), Mode::Once, &|_| {}).await?;
+        println!("agent vault at {}\ninvite (join it in the app): {inv}", dir.display());
+        return Ok(());
+    }
     if a.get(1).map(String::as_str) == Some("join") {
         let inv = a.get(2).context("usage: rhodon-mcp join <invite>")?;
         let dir = vault_dir();
