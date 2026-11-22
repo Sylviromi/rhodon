@@ -1,0 +1,13 @@
+[package]
+name = "rhodon-cli"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "rhodon"
+path = "src/main.rs"
+
+[dependencies]
+rhodon-core.workspace = true
+anyhow.workspace = true
+tokio.workspace = true

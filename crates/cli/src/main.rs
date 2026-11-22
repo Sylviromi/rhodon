@@ -1,0 +1,54 @@
+use anyhow::{bail, Result};
+use rhodon_core::{sync, Mode, Vault};
+use std::path::PathBuf;
+
+const USAGE: &str = "rhodon <command>
+  init <dir> [--server wss://host] [--server-secret S]   create a vault (server optional: works fully offline)
+  invite <dir>                           print the invite for a 2nd person/device (contains the vault key!)
+  join <dir> <invite>                    join an existing vault into <dir>
+  scan <dir>                             fold on-disk edits into the vault without a server
+  sync <dir> [--once]                    live sync (default) or one-shot push/pull
+  compact <dir>                          replace the server's update history with one snapshot per doc
+  status <dir>                           show vault, files and sync state";
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    let dir = || a.get(1).map(PathBuf::from).ok_or_else(|| anyhow::anyhow!("missing <dir>\n{USAGE}"));
+    let log = |s: &str| println!("{s}");
+    match a.first().map(String::as_str) {
+        Some("init") => {
+            let server = a.iter().position(|x| x == "--server").and_then(|i| a.get(i + 1)).cloned();
+            let secret = a.iter().position(|x| x == "--server-secret").and_then(|i| a.get(i + 1)).cloned();
+            let mut v = Vault::create(&dir()?, server, secret)?;
+            v.scan_disk()?;
+            println!("vault {} created", v.meta.vault_id);
+        }
+        Some("invite") => println!("{}", Vault::open(&dir()?)?.invite()?),
+        Some("join") => {
+            let Some(inv) = a.get(2) else { bail!("missing invite") };
+            let v = Vault::join(&dir()?, inv)?.shared();
+            sync(&v, Mode::Once, &log).await?;
+            println!("joined vault {}", v.lock().await.meta.vault_id);
+        }
+        Some("scan") => {
+            let mut v = Vault::open(&dir()?)?;
+            println!("changed: {:?}", v.scan_disk()?);
+        }
+        Some("sync") => {
+            let v = Vault::open(&dir()?)?.shared();
+            sync(&v, if a.iter().any(|x| x == "--once") { Mode::Once } else { Mode::Live }, &log).await?;
+        }
+        Some("compact") => sync(&Vault::open(&dir()?)?.shared(), Mode::Compact, &log).await?,
+        Some("status") => {
+            let mut v = Vault::open(&dir()?)?;
+            let unpushed = v.pending()?.len();
+            println!("vault   {}\nserver  {}\nlast_seq {}\nunpushed docs {}", v.meta.vault_id, v.meta.server.as_deref().unwrap_or("(none, local only)"), v.meta.last_seq, unpushed);
+            for (id, path) in v.entries() {
+                println!("  {id}  {path}");
+            }
+        }
+        _ => println!("{USAGE}"),
+    }
+    Ok(())
+}
