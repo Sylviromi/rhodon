@@ -1,0 +1,43 @@
+// Editor keyboard commands (jsdom).
+// Run with: npm test
+import { JSDOM } from 'jsdom';
+import assert from 'node:assert/strict';
+
+const dom = new JSDOM('<!doctype html><html><body><div id="ed"></div></body></html>', { pretendToBeVisual: true });
+const w = dom.window;
+for (const k of ['window', 'document', 'navigator', 'MutationObserver', 'requestAnimationFrame',
+  'cancelAnimationFrame', 'getComputedStyle', 'Element', 'Node', 'HTMLElement', 'Event',
+  'KeyboardEvent', 'MouseEvent', 'InputEvent', 'DOMParser', 'Range', 'DocumentFragment', 'Window', 'Document']) {
+  if (w[k] !== undefined) Object.defineProperty(globalThis, k, { value: w[k], configurable: true, writable: true });
+}
+globalThis.getSelection = () => w.getSelection();
+
+const { EditorView } = await import('@codemirror/view');
+const { EditorState } = await import('@codemirror/state');
+const { editingKeymap } = await import('../src/editing.js');
+
+const make = (doc, anchor = 0, head = anchor) => new EditorView({
+  parent: document.getElementById('ed'),
+  state: EditorState.create({ doc, selection: { anchor, head }, extensions: [editingKeymap] }),
+});
+const press = (view, key, mods = {}) => view.contentDOM.dispatchEvent(
+  new w.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...mods }));
+
+// --- move line up/down ---
+{
+  const view = make('a\nb\nc', 3);
+  press(view, 'ArrowUp', { altKey: true });
+  assert.equal(view.state.doc.toString(), 'b\na\nc', 'Alt+Up moves the line up');
+  view.dispatch({ selection: { anchor: 2 } });
+  press(view, 'ArrowDown', { altKey: true });
+  assert.equal(view.state.doc.toString(), 'b\nc\na', 'Alt+Down moves the line down');
+  view.destroy();
+}
+{
+  const view = make('a\nb\nc\nd', 2, 5); // lines 2-3 selected
+  press(view, 'ArrowUp', { altKey: true });
+  assert.equal(view.state.doc.toString(), 'b\nc\na\nd', 'a multi-line selection moves as a block');
+  view.destroy();
+}
+
+console.log('editing tests passed');
