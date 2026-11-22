@@ -43,6 +43,12 @@ main { flex:1; display:flex; flex-direction:column; min-width:0; }
 .cm-editor .cm-cursor, .cm-editor .cm-dropCursor { border-left:2px solid #fff !important; }
 .cm-selectionBackground, .cm-focused .cm-selectionBackground { background:#3b4a80 !important; }
 .cm-wikilink { color:var(--accent); cursor:pointer; text-decoration:underline; }
+.cm-task-box { appearance:none; -webkit-appearance:none; padding:0; width:15px; height:15px; margin:0 0 0 2px; border:1.5px solid #6b7280; border-radius:4px; background:transparent; cursor:pointer; vertical-align:-3px; }
+.cm-task-box:hover { border-color:var(--accent); }
+.cm-task-box:checked { background-color:var(--accent); border-color:var(--accent); background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='%230c1020' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); background-size:12px 12px; background-position:50% calc(50% - 0.5px); background-repeat:no-repeat; }
+.cm-task-box:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.cm-task-done { color:var(--muted); }
+.cm-task-done-text { text-decoration:line-through; }
 .cm-ySelectionInfo { font:11px system-ui; padding:1px 4px; border-radius:3px 3px 3px 0; opacity:1; top:-1.4em; }
 .cm-header-1 { font-size:1.5em; } .cm-header-2 { font-size:1.3em; } .cm-header-3 { font-size:1.15em; }
 .sw-item { padding:5px 8px; border-radius:4px; cursor:pointer; } .sw-item.sel { background:#2c3a66; }

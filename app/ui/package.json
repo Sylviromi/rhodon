@@ -2,7 +2,10 @@
   "name": "rhodon-ui",
   "private": true,
   "type": "module",
-  "scripts": { "build": "node build.mjs" },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node test/tasks.test.mjs"
+  },
   "dependencies": {
     "@codemirror/commands": "^6",
     "@codemirror/lang-markdown": "^6",
@@ -15,5 +18,8 @@
     "y-protocols": "^1",
     "yjs": "^13"
   },
-  "devDependencies": { "esbuild": "^0.25" }
+  "devDependencies": {
+    "esbuild": "^0.25",
+    "jsdom": "^31.0.1"
+  }
 }

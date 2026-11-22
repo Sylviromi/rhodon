@@ -7,6 +7,7 @@ import { syntaxHighlighting, HighlightStyle } from '@codemirror/language';
 import { tags as t } from '@lezer/highlight';
 import { defaultKeymap, indentWithTab } from '@codemirror/commands';
 import { yCollab, yUndoManagerKeymap } from 'y-codemirror.next';
+import { taskPlugin, taskKeymap } from './tasks.js';
 
 const T = window.__TAURI__;
 const inv = (cmd, args) => T.core.invoke(cmd, args);
@@ -304,7 +305,8 @@ async function openFile(id) {
       doc: ytext.toString(),
       extensions: [
         keymap.of([...yUndoManagerKeymap, ...defaultKeymap, indentWithTab]),
-        drawSelection(), EditorView.lineWrapping, markdown(), syntaxHighlighting(hl), wikiPlugin, wikiClick,
+        drawSelection(), EditorView.lineWrapping, markdown(), syntaxHighlighting(hl),
+        wikiPlugin, wikiClick, taskPlugin, taskKeymap,
         yCollab(ytext, awareness, { undoManager: undo }),
       ],
     }),
