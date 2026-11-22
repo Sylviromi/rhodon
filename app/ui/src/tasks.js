@@ -160,15 +160,44 @@ export function continueTask({ state, dispatch }) {
     return true;
   }
   const ord = /^(\d+)([.)])$/.exec(t.marker);
-  const marker = ord ? Number(ord[1]) + 1 + ord[2] : t.marker;
+  const number = ord ? Number(ord[1]) + 1 : 0;
+  const marker = ord ? number + ord[2] : t.marker;
   const insert = '\n' + t.indent + marker + ' [ ] ';
+  const changes = [{ from: line.to, insert }];
+  if (ord) changes.push(...renumberAfter(state.doc, line.to + 1, t.indent, ord[2], number));
   dispatch(state.update({
-    changes: { from: line.to, insert },
+    changes,
     selection: { anchor: line.to + insert.length },
     scrollIntoView: true,
     userEvent: 'input',
   }));
   return true;
+}
+
+const orderedItemRe = /^([ \t]*)(\d+)([.)])([ \t]+)/;
+
+// A new ordered item shifts the consecutive siblings after it, the way
+// insertNewlineContinueMarkup renumbers a plain ordered list.
+function renumberAfter(doc, from, indent, delim, expected) {
+  const changes = [];
+  for (let pos = from; pos < doc.length;) {
+    const line = doc.lineAt(pos);
+    const text = line.text;
+    if (!text.trim()) { pos = line.to + 1; continue; }
+    const m = orderedItemRe.exec(text);
+    if (m && m[1] === indent && m[3] === delim) {
+      if (+m[2] !== expected) break;
+      const at = line.from + m[1].length;
+      changes.push({ from: at, to: at + m[2].length, insert: String(expected + 1) });
+      expected++;
+      pos = line.to + 1;
+      continue;
+    }
+    // Indented continuation of the current item: keep looking for siblings.
+    if (text.startsWith(indent) && /^[ \t]/.test(text.slice(indent.length))) { pos = line.to + 1; continue; }
+    break;
+  }
+  return changes;
 }
 
 // Must outrank the markdown language's own (Prec.high) Enter binding so an

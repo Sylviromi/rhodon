@@ -142,6 +142,23 @@ const press = (view, key, mods = {}) => {
   view.destroy();
 }
 
+// --- inserting into an ordered task list renumbers the items after it ---
+{
+  const doc = '1. [ ] a\n2. [ ] b\n3. [ ] c';
+  const view = make(doc, 8); // end of item 1
+  assert.equal(run(view, continueTask), true);
+  assert.equal(view.state.doc.toString(), '1. [ ] a\n2. [ ] \n3. [ ] b\n4. [ ] c');
+  assert.equal(view.state.selection.main.head, 16, 'caret at the end of the new item');
+  view.destroy();
+}
+{
+  const doc = '  1. [ ] a\n  2. [ ] b';
+  const view = make(doc, doc.indexOf('\n'));
+  run(view, continueTask);
+  assert.equal(view.state.doc.toString(), '  1. [ ] a\n  2. [ ] \n  3. [ ] b', 'same indent only');
+  view.destroy();
+}
+
 // --- Enter on an empty task ends the list ---
 {
   const doc = '- [ ] one\n- [ ] \nafter';
