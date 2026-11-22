@@ -28,6 +28,23 @@ export function flatten(root, open) {
 
 export function connectors(r) {
   if (!r.depth) return '';
-  const cell = (cls, j) => `<i class="${cls}" style="--h:${r.hues[j]}"></i>`;
+  const cell = (cls, j) => `<i class="${cls}" style="${toneStyle(r.hues[j])}"></i>`;
   return `<span class="indent">${r.passes.map((p, j) => cell(p ? 'pass' : '', j)).join('')}${cell(r.more ? 'tee' : 'elbow', r.depth - 1)}</span>`;
 }
+
+const TONES = { // [text, icon, line, chevron] as [lightness, chroma]
+  dark: [[.82, .11], [.74, .13], [.72, .12], [.74, .09]],
+  light: [[.42, .14], [.56, .15], [.64, .13], [.56, .1]],
+};
+let theme = 'dark';
+export const setTheme = (t) => { theme = TONES[t] ? t : 'dark'; };
+
+// OKLCH -> sRGB hex: plain hex works in any webview, oklch() does not.
+function oklch(L, C, h) {
+  const a = C * Math.cos(h * Math.PI / 180), b = C * Math.sin(h * Math.PI / 180);
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3, m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3, s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  const lin = [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s];
+  return '#' + lin.map((v) => { v = Math.min(1, Math.max(0, v)); v = v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055; return Math.round(v * 255).toString(16).padStart(2, '0'); }).join('');
+}
+export const tones = (h) => { const [t, i, l, c] = TONES[theme].map(([L, C]) => oklch(L, C, h)); return { text: t, ico: i, line: l + 'd9', chev: c }; };
+export const toneStyle = (h) => { const t = tones(h); return `--text:${t.text};--ico:${t.ico};--tline:${t.line};--chev:${t.chev}`; };
