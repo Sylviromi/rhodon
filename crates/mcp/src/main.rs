@@ -4,10 +4,27 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
+fn pointer() -> PathBuf {
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or(home.join(".config")).join("rhodon-mcp/vault")
+}
+
 fn vault_dir() -> PathBuf {
-    std::env::var_os("RHODON_AGENT_VAULT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share/rhodon-agents"))
+    if let Some(d) = std::env::var_os("RHODON_AGENT_VAULT") {
+        return d.into();
+    }
+    match std::fs::read_to_string(pointer()) {
+        Ok(p) if !p.trim().is_empty() => p.trim().into(),
+        _ => PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share/rhodon-agents"),
+    }
+}
+
+fn set_vault_dir(dir: &Path) -> Result<PathBuf> {
+    let dir = std::path::absolute(dir)?;
+    let p = pointer();
+    std::fs::create_dir_all(p.parent().unwrap())?;
+    std::fs::write(p, dir.to_string_lossy().as_bytes())?;
+    Ok(dir)
 }
 
 fn open(dir: &Path) -> Result<Vault> {
@@ -173,8 +190,13 @@ async fn handle(req: &Value) -> Option<Value> {
 #[tokio::main]
 async fn main() -> Result<()> {
     let a: Vec<String> = std::env::args().collect();
+    if a.get(1).map(String::as_str) == Some("use") {
+        let dir = set_vault_dir(Path::new(a.get(2).context("usage: rhodon-mcp use <dir>")?))?;
+        println!("agent vault is now {}", dir.display());
+        return Ok(());
+    }
     if a.get(1).map(String::as_str) == Some("init") {
-        let dir = vault_dir();
+        let dir = a.get(2).map(|d| set_vault_dir(Path::new(d))).transpose()?.unwrap_or_else(vault_dir);
         std::fs::create_dir_all(&dir)?;
         let mut v = Vault::create(&dir, Some(rhodon_core::SERVER.into()), Some(rhodon_core::SECRET.into()))?;
         v.scan_disk()?;
@@ -184,8 +206,8 @@ async fn main() -> Result<()> {
         return Ok(());
     }
     if a.get(1).map(String::as_str) == Some("join") {
-        let inv = a.get(2).context("usage: rhodon-mcp join <invite>")?;
-        let dir = vault_dir();
+        let inv = a.get(2).context("usage: rhodon-mcp join <invite> [dir]")?;
+        let dir = a.get(3).map(|d| set_vault_dir(Path::new(d))).transpose()?.unwrap_or_else(vault_dir);
         std::fs::create_dir_all(&dir)?;
         let mut v = Vault::join(&dir, inv)?;
         v.set_server(Some(rhodon_core::SERVER.into()), Some(rhodon_core::SECRET.into()))?;
