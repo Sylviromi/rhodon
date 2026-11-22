@@ -1,0 +1,532 @@
+use crate::crypto::Key;
+use anyhow::{bail, Context, Result};
+use base64::{engine::general_purpose::{STANDARD as B64, URL_SAFE_NO_PAD as B64U}, Engine};
+use ed25519_dalek::SigningKey;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
+use std::path::{Component, Path, PathBuf};
+use yrs::updates::{decoder::Decode, encoder::Encode};
+use yrs::{Any, Doc, GetString, Map, Origin, Out, ReadTxn, Snapshot, StateVector, Text, Transact, Update};
+
+pub const MANIFEST: &str = "manifest";
+
+#[derive(Serialize, Deserialize, Default)]
+pub struct Meta {
+    pub vault_id: String,
+    pub vault_key: String,
+    pub epoch: u8,
+    pub device_key: String,
+    pub server: Option<String>,
+    pub join_token: Option<String>,
+    #[serde(default)]
+    pub server_secret: Option<String>,
+    pub last_seq: u64,
+    pub pushed: BTreeMap<String, String>,
+    pub synced: BTreeMap<String, String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Invite {
+    v: String,
+    k: String,
+    t: Option<String>,
+    s: Option<String>,
+    e: u8,
+}
+
+// pushed/sv_hex hold a yrs Snapshot (state vector + delete set): deletions don't move the state vector alone.
+pub struct Pending {
+    pub doc: String,
+    pub diff: Vec<u8>,
+    pub sv_hex: String,
+}
+
+pub type Shared = std::sync::Arc<tokio::sync::Mutex<Vault>>;
+
+pub struct Vault {
+    pub dir: PathBuf,
+    pub meta: Meta,
+    docs: HashMap<String, Doc>,
+    dirty: HashSet<String>,
+    changes: UnboundedSender<(String, Vec<u8>)>,
+    changes_rx: Option<UnboundedReceiver<(String, Vec<u8>)>>,
+}
+
+fn rand_hex(n: usize) -> String {
+    (0..n).map(|_| format!("{:02x}", rand::random::<u8>())).collect()
+}
+
+pub fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
+fn safe_path(p: &str) -> bool {
+    !p.is_empty() && Path::new(p).components().all(|c| matches!(c, Component::Normal(_)))
+        && !p.split('/').any(|s| s.starts_with('.'))
+}
+
+fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let tmp = path.with_extension("rhodon-tmp");
+    std::fs::write(&tmp, data)?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, String>) -> Result<()> {
+    for e in std::fs::read_dir(dir)? {
+        let e = e?;
+        if e.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        let p = e.path();
+        if e.file_type()?.is_dir() {
+            walk(root, &p, out)?;
+        } else if p.extension().is_some_and(|x| x == "md") {
+            let rel = p.strip_prefix(root)?.to_string_lossy().replace('\\', "/");
+            if let Ok(s) = std::fs::read_to_string(&p) {
+                out.insert(rel, s);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn conflict_name(path: &str, id: &str) -> String {
+    let tag = &id[..id.len().min(6)];
+    match path.rsplit_once('.') {
+        Some((stem, ext)) => format!("{stem} (conflict-{tag}).{ext}"),
+        None => format!("{path} (conflict-{tag})"),
+    }
+}
+
+fn set_text(doc: &Doc, new: &str) {
+    let t = doc.get_or_insert_text("t");
+    let mut txn = doc.transact_mut();
+    let old = t.get_string(&txn);
+    let (o, n): (Vec<char>, Vec<char>) = (old.chars().collect(), new.chars().collect());
+    let max = o.len().min(n.len());
+    let p = (0..max).take_while(|&i| o[i] == n[i]).count();
+    let s = (0..max - p).take_while(|&i| o[o.len() - 1 - i] == n[n.len() - 1 - i]).count();
+    let bp: usize = o[..p].iter().map(|c| c.len_utf8()).sum();
+    let del: usize = o[p..o.len() - s].iter().map(|c| c.len_utf8()).sum();
+    let ins: String = n[p..n.len() - s].iter().collect();
+    if del > 0 {
+        t.remove_range(&mut txn, bp as u32, del as u32);
+    }
+    if !ins.is_empty() {
+        t.insert(&mut txn, bp as u32, &ins);
+    }
+}
+
+impl Vault {
+    fn rdir(dir: &Path) -> PathBuf {
+        dir.join(".rhodon")
+    }
+
+    fn fresh(dir: &Path, vault_id: String, key: &Key, epoch: u8, server: Option<String>, token: Option<String>) -> Result<Self> {
+        std::fs::create_dir_all(Self::rdir(dir).join("docs"))?;
+        if Self::rdir(dir).join("meta.json").exists() {
+            bail!("{} is already a vault", dir.display());
+        }
+        let meta = Meta {
+            vault_id,
+            vault_key: hex::encode(key),
+            epoch,
+            device_key: hex::encode(rand::random::<[u8; 32]>()),
+            server,
+            join_token: token,
+            ..Default::default()
+        };
+        let v = Vault::new(dir, meta);
+        v.save_meta()?;
+        Ok(v)
+    }
+
+    pub fn create(dir: &Path, server: Option<String>, server_secret: Option<String>) -> Result<Self> {
+        let token = server.as_ref().map(|_| rand_hex(16));
+        let mut v = Self::fresh(dir, rand_hex(16), &rand::random(), 0, server, token)?;
+        v.meta.server_secret = server_secret;
+        v.save_meta()?;
+        Ok(v)
+    }
+
+    pub fn join(dir: &Path, invite: &str) -> Result<Self> {
+        let raw = invite.strip_prefix("rhodon1:").context("not a rhodon invite")?;
+        let i: Invite = serde_json::from_slice(&B64U.decode(raw)?)?;
+        let key: Key = hex::decode(i.k)?.try_into().map_err(|_| anyhow::anyhow!("bad key"))?;
+        Self::fresh(dir, i.v, &key, i.e, i.s, i.t)
+    }
+
+    pub fn open(dir: &Path) -> Result<Self> {
+        let raw = std::fs::read(Self::rdir(dir).join("meta.json")).context("not a rhodon vault (run `rhodon init`)")?;
+        let meta: Meta = serde_json::from_slice(&raw)?;
+        let mut v = Vault::new(dir, meta);
+        for e in std::fs::read_dir(Self::rdir(dir).join("docs"))? {
+            let p = e?.path();
+            let id = p.file_stem().unwrap().to_string_lossy().to_string();
+            if p.extension().is_some_and(|x| x == "yrs") && valid_id(&id) {
+                let d = Doc::new();
+                d.transact_mut().apply_update(Update::decode_v1(&std::fs::read(&p)?)?)?;
+                v.track(&id, &d);
+                v.docs.insert(id, d);
+            }
+        }
+        Ok(v)
+    }
+
+    pub fn shared(self) -> Shared {
+        std::sync::Arc::new(tokio::sync::Mutex::new(self))
+    }
+
+    /// Stream of (doc id, update bytes) for every change not made through `apply_ui`.
+    pub fn take_changes(&mut self) -> Option<UnboundedReceiver<(String, Vec<u8>)>> {
+        self.changes_rx.take()
+    }
+
+    fn new(dir: &Path, meta: Meta) -> Self {
+        let (changes, rx) = unbounded_channel();
+        Vault { dir: dir.to_path_buf(), meta, docs: HashMap::new(), dirty: HashSet::new(), changes, changes_rx: Some(rx) }
+    }
+
+    fn track(&self, id: &str, doc: &Doc) {
+        let (tx, id) = (self.changes.clone(), id.to_string());
+        let ui = Origin::from("ui");
+        if let Ok(sub) = doc.observe_update_v1(move |txn, e| {
+            if txn.origin() != Some(&ui) {
+                let _ = tx.send((id.clone(), e.update.clone()));
+            }
+        }) {
+            // forgotten on purpose: the observer must live as long as the doc (Subscription is !Send)
+            std::mem::forget(sub);
+        }
+    }
+
+    pub fn set_server(&mut self, server: Option<String>, secret: Option<String>) -> Result<()> {
+        self.meta.server = server;
+        if secret.is_some() {
+            self.meta.server_secret = secret;
+        }
+        if self.meta.server.is_some() && self.meta.join_token.is_none() {
+            self.meta.join_token = Some(rand_hex(16));
+        }
+        self.save_meta()
+    }
+
+    pub fn invite(&self) -> Result<String> {
+        let i = Invite {
+            v: self.meta.vault_id.clone(),
+            k: self.meta.vault_key.clone(),
+            t: self.meta.join_token.clone(),
+            s: self.meta.server.clone(),
+            e: self.meta.epoch,
+        };
+        Ok(format!("rhodon1:{}", B64U.encode(serde_json::to_vec(&i)?)))
+    }
+
+    pub fn key(&self) -> Key {
+        hex::decode(&self.meta.vault_key).unwrap().try_into().unwrap()
+    }
+
+    pub fn signing(&self) -> SigningKey {
+        SigningKey::from_bytes(&hex::decode(&self.meta.device_key).unwrap().try_into().unwrap())
+    }
+
+    pub fn device_pub(&self) -> String {
+        B64.encode(self.signing().verifying_key().to_bytes())
+    }
+
+    pub fn save_meta(&self) -> Result<()> {
+        write_atomic(&Self::rdir(&self.dir).join("meta.json"), &serde_json::to_vec_pretty(&self.meta)?)
+    }
+
+    pub fn doc(&mut self, id: &str) -> Doc {
+        if !self.docs.contains_key(id) {
+            let d = Doc::new();
+            self.track(id, &d);
+            self.docs.insert(id.to_string(), d);
+        }
+        self.docs[id].clone()
+    }
+
+    fn save_doc(&mut self, id: &str) -> Result<()> {
+        let bytes = self.full_state(id);
+        write_atomic(&Self::rdir(&self.dir).join("docs").join(format!("{id}.yrs")), &bytes)
+    }
+
+    pub fn full_state(&mut self, id: &str) -> Vec<u8> {
+        self.doc(id).transact().encode_state_as_update_v1(&StateVector::default())
+    }
+
+    pub fn doc_ids(&self) -> Vec<String> {
+        let mut v: Vec<_> = self.docs.keys().cloned().collect();
+        v.sort();
+        v
+    }
+
+    fn sv_hex(&mut self, id: &str) -> String {
+        hex::encode(self.doc(id).transact().snapshot().encode_v1())
+    }
+
+    pub fn apply(&mut self, id: &str, update: &[u8]) -> Result<()> {
+        self.apply_as(id, update, false)
+    }
+
+    /// Update made by the editor: not echoed back through `take_changes`.
+    pub fn apply_ui(&mut self, id: &str, update: &[u8]) -> Result<()> {
+        self.apply_as(id, update, true)
+    }
+
+    fn apply_as(&mut self, id: &str, update: &[u8], ui: bool) -> Result<()> {
+        if !valid_id(id) {
+            bail!("bad doc id");
+        }
+        let update = Update::decode_v1(update)?;
+        let before = self.sv_hex(id);
+        let empty = self.doc(id).transact().state_vector().is_empty();
+        let was_clean = self.meta.pushed.get(id).map_or(empty, |p| *p == before);
+        {
+            let d = self.doc(id);
+            let mut txn = if ui { d.transact_mut_with("ui") } else { d.transact_mut() };
+            txn.apply_update(update)?;
+        }
+        if was_clean && !ui {
+            let after = self.sv_hex(id);
+            self.meta.pushed.insert(id.to_string(), after);
+        }
+        self.dirty.insert(id.to_string());
+        Ok(())
+    }
+
+    /// Persist dirty docs and project them to files. Cheap when nothing is dirty.
+    pub fn flush(&mut self) -> Result<()> {
+        if self.dirty.is_empty() {
+            return Ok(());
+        }
+        for id in std::mem::take(&mut self.dirty) {
+            self.save_doc(&id)?;
+        }
+        self.write_disk()
+    }
+
+    pub fn full_state_of(&mut self, id: &str) -> Vec<u8> {
+        self.full_state(id)
+    }
+
+    pub fn create_file(&mut self, path: &str) -> Result<String> {
+        let path = if path.ends_with(".md") { path.to_string() } else { format!("{path}.md") };
+        if !safe_path(&path) {
+            bail!("invalid path");
+        }
+        if self.entries().values().any(|p| *p == path) {
+            bail!("{path} already exists");
+        }
+        let id = rand_hex(8);
+        self.manifest_set(&id, Some(&path))?;
+        self.write_disk()?;
+        Ok(id)
+    }
+
+    pub fn rename_file(&mut self, id: &str, path: &str) -> Result<()> {
+        if !safe_path(path) || !path.ends_with(".md") {
+            bail!("invalid path");
+        }
+        if self.entries().values().any(|p| p == path) {
+            bail!("{path} already exists");
+        }
+        self.manifest_set(id, Some(path))?;
+        self.write_disk()
+    }
+
+    pub fn delete_file(&mut self, id: &str) -> Result<()> {
+        self.manifest_set(id, None)?;
+        self.write_disk()
+    }
+
+    pub fn search(&mut self, q: &str) -> Vec<(String, String, String)> {
+        let q = q.to_lowercase();
+        let mut out = vec![];
+        for (id, path) in self.entries() {
+            let text = self.text(&id);
+            let line = text.lines().find(|l| l.to_lowercase().contains(&q));
+            if line.is_some() || path.to_lowercase().contains(&q) {
+                let snip = line.unwrap_or("").chars().take(120).collect::<String>();
+                out.push((id, path, snip));
+            }
+        }
+        out
+    }
+
+    pub fn text(&mut self, id: &str) -> String {
+        let d = self.doc(id);
+        let t = d.get_or_insert_text("t");
+        let s = t.get_string(&d.transact());
+        s
+    }
+
+    pub fn entries(&mut self) -> BTreeMap<String, String> {
+        let d = self.doc(MANIFEST);
+        let m = d.get_or_insert_map("files");
+        let txn = d.transact();
+        m.iter(&txn)
+            .filter_map(|(k, v)| match v {
+                Out::Any(Any::String(s)) => Some((k.to_string(), s.to_string())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn manifest_set(&mut self, id: &str, path: Option<&str>) -> Result<()> {
+        let d = self.doc(MANIFEST);
+        let m = d.get_or_insert_map("files");
+        {
+            let mut txn = d.transact_mut();
+            match path {
+                Some(p) => {
+                    m.insert(&mut txn, id.to_string(), p.to_string());
+                }
+                None => {
+                    m.remove(&mut txn, id);
+                }
+            }
+        }
+        self.save_doc(MANIFEST)
+    }
+
+    /// Fold on-disk edits into the CRDTs. Returns the paths that changed.
+    pub fn scan_disk(&mut self) -> Result<Vec<String>> {
+        self.flush()?;
+        let mut disk = BTreeMap::new();
+        walk(&self.dir, &self.dir, &mut disk)?;
+        let entries = self.entries();
+        let mut by_path: HashMap<String, String> = entries.iter().map(|(i, p)| (p.clone(), i.clone())).collect();
+        let mut changed = vec![];
+        for (id, path) in self.meta.synced.clone() {
+            if entries.get(&id) == Some(&path) && !disk.contains_key(&path) {
+                self.manifest_set(&id, None)?;
+                by_path.remove(&path);
+                self.meta.synced.remove(&id);
+                changed.push(path);
+            }
+        }
+        for (path, content) in disk {
+            if !safe_path(&path) {
+                continue;
+            }
+            let id = match by_path.get(&path) {
+                Some(id) => id.clone(),
+                None => {
+                    let id = rand_hex(8);
+                    self.manifest_set(&id, Some(&path))?;
+                    self.meta.synced.insert(id.clone(), path.clone());
+                    by_path.insert(path.clone(), id.clone());
+                    changed.push(path.clone());
+                    id
+                }
+            };
+            if self.text(&id) != content {
+                set_text(&self.doc(&id), &content);
+                self.save_doc(&id)?;
+                if !changed.contains(&path) {
+                    changed.push(path);
+                }
+            }
+        }
+        self.save_meta()?;
+        Ok(changed)
+    }
+
+    /// Materialize the manifest + docs as files. Call after applying remote updates, never before scan_disk.
+    pub fn write_disk(&mut self) -> Result<()> {
+        let mut entries = self.entries();
+        let mut first: HashMap<String, String> = HashMap::new();
+        for (id, p) in &entries {
+            first.entry(p.clone()).or_insert(id.clone());
+        }
+        let losers: Vec<_> = entries.iter().filter(|(id, p)| first[*p] != **id).map(|(i, p)| (i.clone(), p.clone())).collect();
+        for (id, p) in losers {
+            let np = conflict_name(&p, &id);
+            self.manifest_set(&id, Some(&np))?;
+            entries.insert(id, np);
+        }
+        for (id, path) in &entries {
+            if !safe_path(path) {
+                continue;
+            }
+            let full = self.dir.join(path);
+            let text = self.text(id);
+            if let Some(old) = self.meta.synced.get(id) {
+                if old != path && safe_path(old) && self.dir.join(old).exists() {
+                    std::fs::create_dir_all(full.parent().unwrap())?;
+                    std::fs::rename(self.dir.join(old), &full)?;
+                }
+            }
+            if std::fs::read_to_string(&full).ok().as_deref() != Some(text.as_str()) {
+                write_atomic(&full, text.as_bytes())?;
+            }
+            self.meta.synced.insert(id.clone(), path.clone());
+        }
+        for (id, path) in self.meta.synced.clone() {
+            if !entries.contains_key(&id) {
+                if safe_path(&path) {
+                    let _ = std::fs::remove_file(self.dir.join(&path));
+                }
+                self.meta.synced.remove(&id);
+            }
+        }
+        self.save_meta()
+    }
+
+    pub fn pending(&mut self) -> Result<Vec<Pending>> {
+        let mut out = vec![];
+        for id in self.doc_ids() {
+            let doc = self.doc(&id);
+            let txn = doc.transact();
+            let snap = txn.snapshot();
+            if snap.state_map.is_empty() {
+                continue;
+            }
+            let sv_hex = hex::encode(snap.encode_v1());
+            let base = match self.meta.pushed.get(&id) {
+                Some(h) if *h == sv_hex => continue,
+                Some(h) => Snapshot::decode_v1(&hex::decode(h)?)?.state_map,
+                None => StateVector::default(),
+            };
+            out.push(Pending { diff: txn.encode_diff_v1(&base), doc: id, sv_hex });
+        }
+        Ok(out)
+    }
+
+    pub fn mark_pushed(&mut self, doc: &str, sv_hex: String) -> Result<()> {
+        self.meta.pushed.insert(doc.to_string(), sv_hex);
+        self.save_meta()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use yrs::Text;
+
+    #[test]
+    fn ui_edits_stay_pending_until_pushed() {
+        let dir = std::env::temp_dir().join(format!("rhodon-ui-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut v = Vault::create(&dir, None, None).unwrap();
+        let id = v.create_file("a.md").unwrap();
+        for p in v.pending().unwrap() {
+            v.mark_pushed(&p.doc, p.sv_hex).unwrap();
+        }
+        let editor = Doc::new();
+        let t = editor.get_or_insert_text("t");
+        let before = editor.transact().state_vector();
+        t.insert(&mut editor.transact_mut(), 0, "hi");
+        let u = editor.transact().encode_diff_v1(&before);
+        v.apply_ui(&id, &u).unwrap();
+        assert!(v.pending().unwrap().iter().any(|p| p.doc == id));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}
