@@ -19,7 +19,7 @@ const { EditorView } = await import('@codemirror/view');
 const { EditorState } = await import('@codemirror/state');
 const { forceParsing } = await import('@codemirror/language');
 const { markdownSupport } = await import('../src/markdown-support.js');
-const { tableKeymap, tableField, nextCell } = await import('../src/tables.js');
+const { tableKeymap, tableField, nextCell, addColumn } = await import('../src/tables.js');
 
 const make = (doc, pos) => {
   const view = new EditorView({
@@ -76,5 +76,14 @@ assert.equal(renderedView.contentDOM.querySelector('.cm-rendered-table'), null, 
 assert.equal(renderedView.state.selection.main.head, renderedDoc.indexOf('| 1 | 2 |') + 2, 'caret lands in the clicked cell');
 renderedView.destroy();
 
+// --- add a column ---
+{
+  const v = make(doc, 2);
+  assert.equal(addColumn({ state: v.state, dispatch: (tr) => v.dispatch(tr) }), true);
+  assert.equal(v.state.doc.toString(),
+    '| a | b |  |\n| - | - | --- |\n| 1 | 2 |  |', 'a column is appended to every row');
+  assert.equal(v.state.doc.lineAt(v.state.selection.main.head).number, 1, 'caret in the new header cell');
+  v.destroy();
+}
 
 console.log('table tests passed');

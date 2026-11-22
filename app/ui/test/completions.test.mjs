@@ -100,5 +100,4 @@ intro.apply(view, intro, r.from, 8);
 assert.equal(view.state.doc.toString(), '[[Alpha#Intro]]', 'heading completion completes the link');
 view.destroy();
 
-
 console.log('completion tests passed');

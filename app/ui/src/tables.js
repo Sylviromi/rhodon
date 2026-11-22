@@ -209,7 +209,34 @@ export const tableField = StateField.define({
   provide: (f) => EditorView.decorations.from(f, (v) => v.decorations),
 });
 
+// Add an empty column at the right edge of the table.
+export function addColumn({ state, dispatch }) {
+  const table = tableAt(syntaxTree(state), state.selection.main.head);
+  if (!table) return false;
+  const lines = [];
+  for (let pos = table.from; ;) {
+    const line = state.doc.lineAt(pos);
+    lines.push(line);
+    if (line.to >= table.to) break;
+    pos = line.to + 1;
+  }
+  if (!lines.length) return false;
+  const changes = lines.map((line, i) => {
+    const tail = line.text.endsWith('|');
+    const insert = i === 1 ? (tail ? ' --- |' : ' | --- ') : (tail ? '  |' : ' |  ');
+    return { from: line.to, insert };
+  });
+  dispatch(state.update({
+    changes,
+    selection: { anchor: lines[0].to + 1 },
+    scrollIntoView: true,
+    userEvent: 'input',
+  }));
+  return true;
+}
+
 export const tableKeymap = Prec.highest(keymap.of([
   { key: 'Tab', run: nextCell },
   { key: 'Shift-Tab', run: prevCell },
+  { key: 'Alt-Shift-ArrowRight', run: addColumn },
 ]));
