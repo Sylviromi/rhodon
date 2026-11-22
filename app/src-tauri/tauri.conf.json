@@ -3,7 +3,7 @@
   "productName": "Rhodon",
   "version": "0.1.0",
   "identifier": "app.rhodon.notes",
-  "build": { "frontendDist": "../ui/dist" },
+  "build": { "frontendDist": "../ui/dist", "devUrl": "http://localhost:1420" },
   "app": {
     "withGlobalTauri": true,
     "windows": [{ "title": "Rhodon", "width": 1100, "height": 720, "dragDropEnabled": false }],

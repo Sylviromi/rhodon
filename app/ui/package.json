@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "node build.mjs",
+    "dev": "vite",
+    "build": "vite build",
     "test": "node test/tasks.test.mjs && node test/wikilinks.test.mjs && node test/tags.test.mjs && node test/external-links.test.mjs && node test/headings.test.mjs && node test/emoji.test.mjs && node test/editing.test.mjs && node test/tables.test.mjs && node test/settings.test.mjs && node test/completions.test.mjs && node test/input.test.mjs"
   },
   "dependencies": {
@@ -16,13 +17,14 @@
     "@lezer/highlight": "^1",
     "@lezer/markdown": "^1.8.1",
     "codemirror": "^6",
+    "marked": "^18.2.1",
     "node-emoji": "^2.2.0",
     "y-codemirror.next": "^0.3",
     "y-protocols": "^1",
     "yjs": "^13"
   },
   "devDependencies": {
-    "esbuild": "^0.25",
-    "jsdom": "^31.0.1"
+    "jsdom": "^31.0.1",
+    "vite": "^8.3.8"
   }
 }
