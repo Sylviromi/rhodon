@@ -8,6 +8,8 @@ button.primary { background:var(--accent); color:#0c1020; font-weight:600; }
 input, textarea { width:100%; background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:5px; padding:6px 8px; font:inherit; }
 input:focus, textarea:focus { outline:1px solid var(--accent); }
 label { display:block; margin:10px 0; }
+label.check { display:flex; align-items:center; gap:7px; margin:8px 0; }
+label.check input { width:auto; margin:0; }
 .row { display:flex; gap:6px; }
 .muted { color:var(--muted); }
 .err { color:var(--err); margin-top:8px; white-space:pre-wrap; }

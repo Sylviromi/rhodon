@@ -1,7 +1,7 @@
 import * as Y from 'yjs';
 import { Awareness, encodeAwarenessUpdate, applyAwarenessUpdate } from 'y-protocols/awareness';
 import { EditorView, keymap, drawSelection } from '@codemirror/view';
-import { EditorState } from '@codemirror/state';
+import { EditorState, Compartment } from '@codemirror/state';
 import { markdownSupport } from './markdown-support.js';
 import { syntaxHighlighting, HighlightStyle } from '@codemirror/language';
 import { tags as t } from '@lezer/highlight';
@@ -15,6 +15,7 @@ import { externalLinkExtensions } from './external-links.js';
 import { emojiPlugin } from './emoji.js';
 import { editingKeymap } from './editing.js';
 import { tablePlugin, tableKeymap } from './tables.js';
+import { loadSettings, saveSettings, countWords, spellcheckAttrs } from './settings.js';
 
 const T = window.__TAURI__;
 const inv = (cmd, args) => T.core.invoke(cmd, args);
@@ -33,6 +34,8 @@ let files = [];
 let cur = null;
 let openFolders = new Set(JSON.parse(localStorage.getItem('open') || '[]'));
 let netState = { online: false, msg: 'starting' };
+const settings = loadSettings();
+const spellCompartment = new Compartment();
 
 // ---------- modal helpers ----------
 function modal(html, onMount) {
@@ -270,11 +273,19 @@ const [tagPlugin, tagClick] = tagExtensions((name) => {
   $('q').focus();
 });
 
+function renderCount(doc) {
+  const text = doc ? doc.toString() : cur?.view ? cur.view.state.doc.toString() : '';
+  if (!settings.words || !text.trim()) { $('count').textContent = ''; return; }
+  const { words } = countWords(text);
+  $('count').textContent = words.toLocaleString() + (words === 1 ? ' word' : ' words');
+}
+
 function closeCurrent(msg) {
   if (!cur) return;
   cur.view?.destroy(); cur.awareness.destroy(); cur.ydoc.destroy(); cur = null;
   $('editor').innerHTML = msg ? `<p class="muted" style="padding:24px">${esc(msg)}</p>` : '';
   $('title').textContent = 'No note open'; $('peers').textContent = '';
+  renderCount();
   renderTree();
 }
 
@@ -307,12 +318,15 @@ async function openFile(id) {
         keymap.of([...yUndoManagerKeymap, ...defaultKeymap, indentWithTab]),
         drawSelection(), EditorView.lineWrapping, markdownSupport, syntaxHighlighting(hl),
         wikiPlugin, wikiClick, tagPlugin, tagClick, extLinkPlugin, extLinkClick, emojiPlugin, taskPlugin, taskKeymap, editingKeymap, tablePlugin, tableKeymap,
+        spellCompartment.of(EditorView.contentAttributes.of(spellcheckAttrs(settings.spellcheck))),
+        EditorView.updateListener.of((u) => { if (u.docChanged) renderCount(u.state.doc); }),
         yCollab(ytext, awareness, { undoManager: undo }),
       ],
     }),
   });
   mine.view.focus();
   renderPeers();
+  renderCount(mine.view.state.doc);
 }
 
 function renderPeers() {
@@ -387,10 +401,19 @@ $('btn-settings').onclick = async () => {
   const info = await inv('app_state');
   modal(`<h3>Settings</h3>
     <label>Your name (shown on your cursor)<input id="s-name" value="${esc(me.name)}"></label>
+    <label class="check"><input type="checkbox" id="s-words" ${settings.words ? 'checked' : ''}> Show word count</label>
+    <label class="check"><input type="checkbox" id="s-spell" ${settings.spellcheck ? 'checked' : ''}> Check spelling while typing</label>
     <p class="muted">Vault: ${esc(info.vault?.path || '')}<br>Id: ${esc(info.vault?.id || '')}</p>
     <div class="row" style="justify-content:flex-end"><button id="s-ok" class="primary">Save</button></div>`, (close) => {
     $('s-ok').onclick = async () => {
       me.name = $('s-name').value.trim() || me.name; localStorage.setItem('name', me.name);
+      settings.words = $('s-words').checked;
+      settings.spellcheck = $('s-spell').checked;
+      saveSettings(settings);
+      if (cur?.view) {
+        cur.view.dispatch({ effects: spellCompartment.reconfigure(EditorView.contentAttributes.of(spellcheckAttrs(settings.spellcheck))) });
+      }
+      renderCount();
       close();
     };
   });
