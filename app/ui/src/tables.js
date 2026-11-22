@@ -235,26 +235,129 @@ export const tableField = StateField.define({
   provide: (f) => EditorView.decorations.from(f, (v) => v.decorations),
 });
 
-// Add an empty column at the right edge of the table.
-export function addColumn({ state, dispatch }) {
-  const table = tableAt(syntaxTree(state), state.selection.main.head);
-  if (!table) return false;
-  const lines = [];
+function isEscaped(text, index) {
+  let n = 0;
+  for (let i = index - 1; i >= 0 && text[i] === '\\'; i--) n++;
+  return n % 2 === 1;
+}
+
+// Split a row into prefix, leading/trailing pipes and the cells between them,
+// keeping each cell's original padding so edits do not reformat the table.
+function splitRow(text) {
+  const prefix = cellPrefix.exec(text)[0];
+  let rest = text.slice(prefix.length);
+  const lead = rest.startsWith('|');
+  if (lead) rest = rest.slice(1);
+  let trail = false;
+  const trimmed = rest.trimEnd();
+  if (trimmed.endsWith('|') && !isEscaped(trimmed, trimmed.length - 1)) {
+    trail = true;
+    rest = trimmed.slice(0, -1);
+  }
+  const segments = [];
+  let start = 0;
+  for (let i = 0; i < rest.length; i++) {
+    if (rest[i] === '\\' && rest[i + 1] === '|') { i++; continue; }
+    if (rest[i] === '|') { segments.push(rest.slice(start, i)); start = i + 1; }
+  }
+  segments.push(rest.slice(start));
+  return { prefix, lead, trail, segments };
+}
+
+function joinRow(info) {
+  return info.prefix + (info.lead ? '|' : '') + info.segments.join('|') + (info.trail ? '|' : '');
+}
+
+function tableLines(state, table) {
+  const out = [];
   for (let pos = table.from; ;) {
     const line = state.doc.lineAt(pos);
-    lines.push(line);
+    out.push({ line, info: splitRow(line.text) });
     if (line.to >= table.to) break;
     pos = line.to + 1;
   }
-  if (!lines.length) return false;
-  const changes = lines.map((line, i) => {
-    const tail = line.text.endsWith('|');
-    const insert = i === 1 ? (tail ? ' --- |' : ' | --- ') : (tail ? '  |' : ' |  ');
-    return { from: line.to, insert };
+  return out;
+}
+
+// Resolve any position on a table line to a cell, including the padding and
+// pipe boundaries, so the shortcuts also work with the caret between cells.
+function resolveCell(lines, pos) {
+  const r = lines.findIndex((entry) => pos >= entry.line.from && pos <= entry.line.to);
+  if (r < 0) return null;
+  const { line, info } = lines[r];
+  const spans = [];
+  let at = line.from + info.prefix.length + (info.lead ? 1 : 0);
+  for (let i = 0; i < info.segments.length; i++) {
+    const len = info.segments[i].length;
+    spans.push({ from: at, to: at + len });
+    at += len;
+    if (i < info.segments.length - 1) at += 1;
+  }
+  for (let c = 0; c < spans.length; c++) {
+    if (pos <= spans[c].to) return { r, c };
+  }
+  return { r, c: Math.max(0, spans.length - 1) };
+}
+
+// Insert an empty column (or a '---' column in the delimiter row).
+export function insertColumn(target, dir) {
+  const { state, dispatch } = target;
+  const table = tableAt(syntaxTree(state), state.selection.main.head);
+  if (!table) return false;
+  const lines = tableLines(state, table);
+  const at = resolveCell(lines, state.selection.main.head);
+  if (!at) return false;
+  const index = at.c + (dir > 0 ? 1 : 0);
+  const changes = [];
+  let anchor = 0;
+  lines.forEach(({ line, info }, r) => {
+    const segments = info.segments.slice();
+    const atIndex = Math.min(index, segments.length);
+    segments.splice(atIndex, 0, r === 1 ? ' --- ' : '   ');
+    changes.push({ from: line.from, to: line.to, insert: joinRow({ ...info, segments }) });
+    if (r === 0) {
+      const before = segments.slice(0, atIndex).reduce((n, text) => n + text.length + 1, 0);
+      anchor = line.from + info.prefix.length + (info.lead ? 1 : 0) + before + 1;
+    }
   });
+  dispatch(state.update({ changes, selection: { anchor }, scrollIntoView: true, userEvent: 'input' }));
+  return true;
+}
+
+// Insert a blank body row above or below the current one.
+export function insertRow(target, dir) {
+  const { state, dispatch } = target;
+  const table = tableAt(syntaxTree(state), state.selection.main.head);
+  if (!table) return false;
+  const lines = tableLines(state, table);
+  const at = resolveCell(lines, state.selection.main.head);
+  if (!at) return false;
+  if (lines.length < 2) return false;
+  const header = lines[0].info;
+  const cols = Math.max(1, header.segments.length);
+  const blank = joinRow({ ...header, segments: Array.from({ length: cols }, () => '   ') });
+  const content = header.prefix.length + (header.lead ? 1 : 0) + 1;
+  let from, insert, anchor;
+  if (at.r >= 2) {
+    const line = lines[at.r].line;
+    if (dir > 0) {
+      from = line.to;
+      insert = '\n' + blank;
+      anchor = from + 1 + content;
+    } else {
+      from = line.from;
+      insert = blank + '\n';
+      anchor = from + content;
+    }
+  } else {
+    const line = lines[1].line;
+    from = line.to;
+    insert = '\n' + blank;
+    anchor = from + 1 + content;
+  }
   dispatch(state.update({
-    changes,
-    selection: { anchor: lines[0].to + 1 },
+    changes: { from, to: from, insert },
+    selection: { anchor },
     scrollIntoView: true,
     userEvent: 'input',
   }));
@@ -264,5 +367,8 @@ export function addColumn({ state, dispatch }) {
 export const tableKeymap = Prec.highest(keymap.of([
   { key: 'Tab', run: nextCell },
   { key: 'Shift-Tab', run: prevCell },
-  { key: 'Alt-Shift-ArrowRight', run: addColumn },
+  { key: 'Alt-Shift-ArrowRight', run: (v) => insertColumn(v, 1) },
+  { key: 'Alt-Shift-ArrowLeft', run: (v) => insertColumn(v, -1) },
+  { key: 'Alt-Shift-ArrowDown', run: (v) => insertRow(v, 1) },
+  { key: 'Alt-Shift-ArrowUp', run: (v) => insertRow(v, -1) },
 ]));

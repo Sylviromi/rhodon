@@ -19,7 +19,7 @@ const { EditorView } = await import('@codemirror/view');
 const { EditorState } = await import('@codemirror/state');
 const { forceParsing } = await import('@codemirror/language');
 const { markdownSupport } = await import('../src/markdown-support.js');
-const { tableKeymap, tableField, nextCell, addColumn } = await import('../src/tables.js');
+const { tableKeymap, tableField, nextCell, insertColumn, insertRow } = await import('../src/tables.js');
 
 const make = (doc, pos) => {
   const view = new EditorView({
@@ -76,13 +76,95 @@ assert.equal(renderedView.contentDOM.querySelector('.cm-rendered-table'), null, 
 assert.equal(renderedView.state.selection.main.head, renderedDoc.indexOf('| 1 | 2 |') + 2, 'caret lands in the clicked cell');
 renderedView.destroy();
 
-// --- add a column ---
+// --- inserting columns and rows in both directions ---
 {
-  const v = make(doc, 2);
-  assert.equal(addColumn({ state: v.state, dispatch: (tr) => v.dispatch(tr) }), true);
+  const v = make(doc, 2); // cell a
+  assert.equal(insertColumn({ state: v.state, dispatch: (tr) => v.dispatch(tr) }, 1), true);
   assert.equal(v.state.doc.toString(),
-    '| a | b |  |\n| - | - | --- |\n| 1 | 2 |  |', 'a column is appended to every row');
+    '| a |   | b |\n| - | --- | - |\n| 1 |   | 2 |', 'column to the right of a');
   assert.equal(v.state.doc.lineAt(v.state.selection.main.head).number, 1, 'caret in the new header cell');
+  v.destroy();
+}
+{
+  const v = make(doc, 6); // cell b
+  assert.equal(insertColumn({ state: v.state, dispatch: (tr) => v.dispatch(tr) }, -1), true);
+  assert.equal(v.state.doc.toString(),
+    '| a |   | b |\n| - | --- | - |\n| 1 |   | 2 |', 'column to the left of b');
+  v.destroy();
+}
+{
+  const v = make(doc, 6); // cell b
+  assert.equal(insertColumn({ state: v.state, dispatch: (tr) => v.dispatch(tr) }, 1), true);
+  assert.equal(v.state.doc.toString(),
+    '| a | b |   |\n| - | - | --- |\n| 1 | 2 |   |', 'column after the last cell');
+  v.destroy();
+}
+{
+  const v = make(doc, 2); // cell a
+  assert.equal(insertColumn({ state: v.state, dispatch: (tr) => v.dispatch(tr) }, -1), true);
+  assert.equal(v.state.doc.toString(),
+    '|   | a | b |\n| --- | - | - |\n|   | 1 | 2 |', 'column before the first cell');
+  v.destroy();
+}
+{
+  const v = make(doc, 22); // body cell 1
+  assert.equal(insertRow({ state: v.state, dispatch: (tr) => v.dispatch(tr) }, 1), true);
+  assert.equal(v.state.doc.toString(),
+    '| a | b |\n| - | - |\n| 1 | 2 |\n|   |   |', 'row below');
+  assert.equal(v.state.doc.lineAt(v.state.selection.main.head).number, 4);
+  v.destroy();
+}
+{
+  const v = make(doc, 22);
+  assert.equal(insertRow({ state: v.state, dispatch: (tr) => v.dispatch(tr) }, -1), true);
+  assert.equal(v.state.doc.toString(),
+    '| a | b |\n| - | - |\n|   |   |\n| 1 | 2 |', 'row above');
+  assert.equal(v.state.doc.lineAt(v.state.selection.main.head).number, 3);
+  v.destroy();
+}
+{
+  const compact = '|a|b|\n|-|-|\n|1|2|';
+  const v = make(compact, 1);
+  assert.equal(insertColumn({ state: v.state, dispatch: (tr) => v.dispatch(tr) }, 1), true);
+  assert.equal(v.state.doc.toString(),
+    '|a|   |b|\n|-| --- |-|\n|1|   |2|', 'existing padding is preserved');
+  v.destroy();
+}
+{
+  const v = make(doc, 6);
+  press(v, 'ArrowLeft', { altKey: true, shiftKey: true });
+  assert.equal(v.state.doc.toString(),
+    '| a |   | b |\n| - | --- | - |\n| 1 |   | 2 |', 'Alt+Shift+Left inserts a column');
+  v.destroy();
+}
+
+// --- shortcuts work with the caret between cells too ---
+{
+  const v = make(doc, 4); // the pipe between a and b
+  press(v, 'ArrowRight', { altKey: true, shiftKey: true });
+  assert.equal(v.state.doc.toString(),
+    '| a |   | b |\n| - | --- | - |\n| 1 |   | 2 |', 'Alt+Shift+Right on a pipe inserts a column');
+  v.destroy();
+}
+{
+  const v = make(doc, 5); // padding before b
+  press(v, 'ArrowLeft', { altKey: true, shiftKey: true });
+  assert.equal(v.state.doc.toString(),
+    '| a |   | b |\n| - | --- | - |\n| 1 |   | 2 |', 'Alt+Shift+Left on padding inserts a column');
+  v.destroy();
+}
+{
+  const v = make(doc, 24); // pipe in the body row
+  press(v, 'ArrowDown', { altKey: true, shiftKey: true });
+  assert.equal(v.state.doc.toString(),
+    '| a | b |\n| - | - |\n| 1 | 2 |\n|   |   |', 'Alt+Shift+Down on a pipe inserts below');
+  v.destroy();
+}
+{
+  const v = make(doc, 24);
+  press(v, 'ArrowUp', { altKey: true, shiftKey: true });
+  assert.equal(v.state.doc.toString(),
+    '| a | b |\n| - | - |\n|   |   |\n| 1 | 2 |', 'Alt+Shift+Up on a pipe inserts above');
   v.destroy();
 }
 
