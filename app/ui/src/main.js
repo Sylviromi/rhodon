@@ -7,7 +7,8 @@ import { syntaxHighlighting, HighlightStyle } from '@codemirror/language';
 import { tags as t } from '@lezer/highlight';
 import { defaultKeymap, indentWithTab } from '@codemirror/commands';
 import { yCollab, yUndoManagerKeymap } from 'y-codemirror.next';
-import { taskPlugin, taskKeymap } from './tasks.js';
+import { taskPlugin, taskKeymap, taskInfo } from './tasks.js';
+import { inCodeAt } from './markdown-syntax.js';
 import { wikiLinkExtensions, parseWikiLink } from './wikilinks.js';
 import { headingPosition } from './headings.js';
 import { tagExtensions } from './tags.js';
@@ -319,7 +320,7 @@ async function followWikilink(name) {
     const pos = headingPosition(view.state, section);
     if (pos != null) {
       view.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: 'center' }) });
-      view.focus();
+      if (!previewOn) view.focus();
     }
   }
 }
@@ -327,14 +328,15 @@ async function followWikilink(name) {
 const wikiComplete = wikiCompletion({ getIndex: () => refreshIndex(), getPath: () => cur?.path });
 const [wikiPlugin, wikiClick] = wikiLinkExtensions(followWikilink);
 const [extLinkPlugin, extLinkClick] = externalLinkExtensions((url) => inv('open_url', { url }));
-const [tagPlugin, tagClick] = tagExtensions((name) => {
+const searchTag = (name) => {
   $('q').value = '#' + name;
   $('q').oninput();
   $('q').focus();
-});
+};
+const [tagPlugin, tagClick] = tagExtensions(searchTag);
 
 marked.use({
-  renderer: { html: ({ text }) => esc(text) },
+  renderer: { html: ({ text }) => esc(text), checkbox: ({ checked }) => `<input type="checkbox" class="cm-task-box"${checked ? ' checked' : ''}>` },
   extensions: [
     {
       name: 'wikilink', level: 'inline',
@@ -345,6 +347,12 @@ marked.use({
         const label = alias || [note, section].filter(Boolean).join(' > ');
         return `<a class="wikilink" data-wiki="${esc(link)}">${esc(label)}</a>`;
       },
+    },
+    {
+      name: 'tag', level: 'inline',
+      start: (src) => src.search(/(?<=^|[\s([{"'])#[\p{L}\p{N}_/-]+/u),
+      tokenizer(src) { const m = /^#([\p{L}\p{N}_/-]+)/u.exec(src); return m && /[\p{L}_/-]/u.test(m[1]) ? { type: 'tag', raw: m[0], name: m[1] } : undefined; },
+      renderer: ({ name }) => `<a class="cm-tag" data-tag="${esc(name)}">#${esc(name)}</a>`,
     },
     {
       name: 'emoji', level: 'inline',
@@ -361,9 +369,22 @@ function renderPreview(doc) {
   $('preview').innerHTML = '<div class="md">' + marked.parse(text) + '</div>';
 }
 $('preview').onclick = (e) => {
+  if (e.target.classList.contains('cm-task-box')) {
+    e.preventDefault();
+    const n = [...$('preview').querySelectorAll('.cm-task-box')].indexOf(e.target);
+    const { state } = cur.view;
+    for (let i = 1, k = 0; i <= state.doc.lines; i++) {
+      const line = state.doc.line(i), t = taskInfo(line);
+      if (!t || inCodeAt(state, line.from) || k++ !== n) continue;
+      cur.view.dispatch({ changes: { from: t.flagFrom, to: t.flagTo, insert: t.checked ? ' ' : 'x' } });
+      break;
+    }
+    return;
+  }
   const a = e.target.closest('a'); if (!a) return;
   e.preventDefault();
-  if (a.dataset.wiki) { setPreview(false); followWikilink(a.dataset.wiki); }
+  if (a.dataset.tag) { searchTag(a.dataset.tag); }
+  else if (a.dataset.wiki) { followWikilink(a.dataset.wiki); }
   else if (/^(https?:|mailto:)/.test(a.getAttribute('href') || '')) inv('open_url', { url: a.getAttribute('href') });
 };
 function setPreview(on) {

@@ -159,3 +159,5 @@ html[data-on=dark] .cm-task-box:checked { background-image:url("data:image/svg+x
 #preview a.wikilink { text-decoration:none; border-bottom:1px dashed var(--accent); }
 button:hover, .node:hover, .hit:hover, .ctx-item:hover, .sw-item:hover { background-image:linear-gradient(var(--glow), var(--glow)); }
 button:active, .node:active, .hit:active, .ctx-item:active, .sw-item:active { background-image:linear-gradient(var(--glow), var(--glow)), linear-gradient(var(--glow), var(--glow)); }
+#preview li:has(> .cm-task-box) { list-style:none; margin-left:-1.4em; }
+#preview .cm-task-box { vertical-align:-2px; margin-right:6px; }
