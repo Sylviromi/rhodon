@@ -1,0 +1,269 @@
+use base64::{engine::general_purpose::STANDARD as B64, Engine};
+use rhodon_core::{local, run as run_sync, Cmd, Event, Shared, Vault};
+use serde::Serialize;
+use serde_json::json;
+use std::path::{Path, PathBuf};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
+
+#[derive(Default)]
+struct AppState {
+    h: tokio::sync::Mutex<Option<Handle>>,
+    net: std::sync::Mutex<Option<serde_json::Value>>,
+}
+
+struct Handle {
+    v: Shared,
+    cmds: UnboundedSender<Cmd>,
+}
+
+type R<T> = Result<T, String>;
+fn e<E: std::fmt::Display>(x: E) -> String {
+    format!("{x:#}")
+}
+
+fn last_vault_file(app: &AppHandle) -> Option<PathBuf> {
+    let d = app.path().app_config_dir().ok()?;
+    std::fs::create_dir_all(&d).ok()?;
+    Some(d.join("last_vault"))
+}
+
+async fn start(app: &AppHandle, st: &AppState, mut vault: Vault) -> R<()> {
+    let mut changes = vault.take_changes().ok_or("vault already started")?;
+    let has_server = vault.meta.server.is_some();
+    let path = vault.dir.clone();
+    let v = vault.shared();
+    let (cmds, crx) = unbounded_channel::<Cmd>();
+
+    let a = app.clone();
+    tauri::async_runtime::spawn(async move {
+        while let Some((id, u)) = changes.recv().await {
+            let _ = a.emit("doc-update", json!({ "id": id, "update": B64.encode(u) }));
+        }
+    });
+    let lv = v.clone();
+    let lc = cmds.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(err) = local(lv, lc).await {
+            eprintln!("local engine stopped: {err:#}");
+        }
+    });
+    if has_server {
+        let (etx, mut erx) = unbounded_channel::<Event>();
+        tauri::async_runtime::spawn(run_sync(v.clone(), etx, crx));
+        let a = app.clone();
+        tauri::async_runtime::spawn(async move {
+            while let Some(ev) = erx.recv().await {
+                let payload = match ev {
+                    Event::Online => json!({ "state": "online" }),
+                    Event::Offline(msg) => json!({ "state": "offline", "msg": msg }),
+                    Event::Aware { doc, update } => {
+                        let _ = a.emit("aware", json!({ "doc": doc, "update": B64.encode(update) }));
+                        continue;
+                    }
+                };
+                *a.state::<AppState>().net.lock().unwrap() = Some(payload.clone());
+                let _ = a.emit("net", payload);
+            }
+        });
+    }
+    if let Some(f) = last_vault_file(app) {
+        let _ = std::fs::write(f, path.to_string_lossy().as_bytes());
+    }
+    *st.h.lock().await = Some(Handle { v, cmds });
+    Ok(())
+}
+
+async fn with_vault<T>(st: &State<'_, AppState>, f: impl FnOnce(&mut Vault, &UnboundedSender<Cmd>) -> anyhow::Result<T>) -> R<T> {
+    let g = st.h.lock().await;
+    let h = g.as_ref().ok_or("no vault open")?;
+    let mut v = h.v.lock().await;
+    f(&mut v, &h.cmds).map_err(e)
+}
+
+#[derive(Serialize)]
+struct Info {
+    path: String,
+    id: String,
+    server: Option<String>,
+}
+
+#[tauri::command]
+async fn app_state(app: AppHandle, st: State<'_, AppState>) -> R<serde_json::Value> {
+    if st.h.lock().await.is_none() {
+        if let Some(p) = last_vault_file(&app).and_then(|f| std::fs::read_to_string(f).ok()) {
+            if let Ok(v) = Vault::open(Path::new(p.trim())) {
+                start(&app, &st, v).await?;
+            }
+        }
+    }
+    let info = with_vault(&st, |v, _| Ok(Info { path: v.dir.to_string_lossy().into(), id: v.meta.vault_id.clone(), server: v.meta.server.clone() })).await.ok();
+    Ok(json!({ "vault": info }))
+}
+
+#[tauri::command]
+fn net_state(st: State<'_, AppState>) -> Option<serde_json::Value> {
+    st.net.lock().unwrap().clone()
+}
+
+#[tauri::command]
+fn default_dir(app: AppHandle) -> String {
+    app.path().home_dir().map(|h| h.join("Rhodon")).unwrap_or_default().to_string_lossy().into()
+}
+
+#[tauri::command]
+async fn create_vault(app: AppHandle, st: State<'_, AppState>, path: String, server: Option<String>, secret: Option<String>) -> R<()> {
+    std::fs::create_dir_all(&path).map_err(e)?;
+    let mut v = Vault::create(Path::new(&path), server, secret).map_err(e)?;
+    v.scan_disk().map_err(e)?;
+    start(&app, &st, v).await
+}
+
+#[tauri::command]
+async fn join_vault(app: AppHandle, st: State<'_, AppState>, path: String, invite: String) -> R<()> {
+    std::fs::create_dir_all(&path).map_err(e)?;
+    let v = Vault::join(Path::new(&path), &invite).map_err(e)?;
+    start(&app, &st, v).await
+}
+
+#[tauri::command]
+async fn list_files(st: State<'_, AppState>) -> R<Vec<serde_json::Value>> {
+    with_vault(&st, |v, _| Ok(v.entries().into_iter().map(|(id, path)| json!({ "id": id, "path": path })).collect())).await
+}
+
+#[tauri::command]
+async fn open_doc(st: State<'_, AppState>, id: String) -> R<String> {
+    with_vault(&st, |v, _| {
+        if !rhodon_core::vault::valid_id(&id) {
+            anyhow::bail!("bad id");
+        }
+        Ok(B64.encode(v.full_state_of(&id)))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn doc_update(st: State<'_, AppState>, id: String, update: String) -> R<()> {
+    let bytes = B64.decode(update).map_err(e)?;
+    with_vault(&st, |v, c| {
+        v.apply_ui(&id, &bytes)?;
+        let _ = c.send(Cmd::Poke);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn aware_update(st: State<'_, AppState>, doc: String, update: String) -> R<()> {
+    let bytes = B64.decode(update).map_err(e)?;
+    with_vault(&st, |_, c| {
+        let _ = c.send(Cmd::Aware { doc, update: bytes });
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn create_file(st: State<'_, AppState>, path: String) -> R<String> {
+    with_vault(&st, |v, c| {
+        let id = v.create_file(&path)?;
+        let _ = c.send(Cmd::Poke);
+        Ok(id)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn rename_file(st: State<'_, AppState>, id: String, path: String) -> R<()> {
+    with_vault(&st, |v, c| {
+        v.rename_file(&id, &path)?;
+        let _ = c.send(Cmd::Poke);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn delete_file(st: State<'_, AppState>, id: String) -> R<()> {
+    with_vault(&st, |v, c| {
+        v.delete_file(&id)?;
+        let _ = c.send(Cmd::Poke);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn search(st: State<'_, AppState>, q: String) -> R<Vec<serde_json::Value>> {
+    with_vault(&st, |v, _| Ok(v.search(&q).into_iter().map(|(id, path, snippet)| json!({ "id": id, "path": path, "snippet": snippet })).collect())).await
+}
+
+#[tauri::command]
+async fn invite(st: State<'_, AppState>) -> R<String> {
+    with_vault(&st, |v, _| v.invite()).await
+}
+
+#[tauri::command]
+async fn set_server(st: State<'_, AppState>, server: Option<String>, secret: Option<String>) -> R<()> {
+    with_vault(&st, |v, _| v.set_server(server, secret)).await
+}
+
+#[cfg(debug_assertions)]
+#[tauri::command]
+fn debug_log(app: AppHandle, msg: String) {
+    if let Ok(d) = app.path().app_config_dir() {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(d.join("debug.log")) {
+            let _ = writeln!(f, "{msg}");
+        }
+    }
+}
+
+// debug builds only: run JS dropped into <config>/eval.js inside the webview, for scripted UI tests
+#[cfg(debug_assertions)]
+fn eval_hook(app: &tauri::App) {
+    let h = app.handle().clone();
+    let Ok(f) = app.path().app_config_dir().map(|d| d.join("eval.js")) else { return };
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            if let Ok(js) = std::fs::read_to_string(&f) {
+                let _ = std::fs::remove_file(&f);
+                if let Some(w) = h.get_webview_window("main") {
+                    let _ = w.eval(&js);
+                }
+            }
+        }
+    });
+}
+
+#[cfg(not(debug_assertions))]
+#[tauri::command]
+fn debug_log(_msg: String) {}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .setup(|_app| {
+            #[cfg(debug_assertions)]
+            eval_hook(_app);
+            Ok(())
+        })
+        .plugin(tauri_plugin_dialog::init())
+        .manage(AppState::default())
+        .invoke_handler(tauri::generate_handler![
+            app_state, net_state, default_dir, create_vault, join_vault, list_files, open_doc, doc_update, aware_update, create_file, rename_file, delete_file, search, invite, set_server, debug_log
+        ])
+        .build(tauri::generate_context!())
+        .expect("error building app")
+        .run(|app, ev| {
+            if let tauri::RunEvent::Exit = ev {
+                let st = app.state::<AppState>();
+                tauri::async_runtime::block_on(async {
+                    if let Some(h) = st.h.lock().await.as_ref() {
+                        let _ = h.v.lock().await.flush();
+                    }
+                });
+            }
+        });
+}
