@@ -32,7 +32,7 @@ aside { width:270px; flex:none; background:var(--panel); display:flex; flex-dire
 .node:hover { background:var(--hover); }
 .node.sel { background:var(--accent-bg); }
 .node.sel::before { content:""; position:absolute; left:0; top:5px; bottom:5px; width:2px; border-radius:2px; background:var(--accent); }
-.node .name { flex:1; overflow:hidden; text-overflow:ellipsis; }
+.node .name { flex:0 1 auto; overflow:hidden; text-overflow:ellipsis; }
 .node .indent { display:flex; align-self:stretch; }
 .node .indent i { position:relative; width:16px; ; }
 .indent .pass::before, .indent .tee::before { content:""; position:absolute; left:7.5px; top:0; bottom:0; border-left:1px solid var(--tline); }
@@ -43,6 +43,7 @@ aside { width:270px; flex:none; background:var(--panel); display:flex; flex-dire
 .node .ico { width:16px; height:16px; flex:none; margin-right:6px; }
 .node.folder { color:var(--text); font-weight:500; }
 .node.folder .ico { color:var(--ico); }
+.node .mark { width:14px; height:14px; margin-left:4px; flex:none; }
 .node.file { color:var(--fg); }
 .node.file .ico { color:var(--muted); }
 main { flex:1; display:flex; flex-direction:column; min-width:0; }

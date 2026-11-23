@@ -158,6 +158,12 @@ async function showWelcome() {
 const baseName = (p) => p.split('/').pop().replace(/\.md$/, '');
 let dirs = [];
 let drag = null;
+const unread = new Set();
+const presence = new Map();
+const peersOf = (id) => { const a = cur?.id === id ? cur.awareness : presence.get(id); return a ? [...a.getStates()].filter(([c, st]) => st.user && c !== a.clientID).map(([, st]) => st.user) : []; };
+const peerDots = (id) => peersOf(id).map((u) => svg('M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z', `color:${esc(u.color)}`, `${esc(u.name)} is here`)).join('');
+const svg = (d, style, title) => `<svg class="mark" viewBox="0 0 24 24" style="${style}"><title>${title}</title><path fill="currentColor" d="${d}"/></svg>`;
+const dot = svg('M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a.996.996 0 0 0 0-1.41l-2.34-2.34a.996.996 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z', 'color:var(--accent)', 'New edits');
 
 function buildTree() {
   const root = { dirs: {}, files: [] };
@@ -183,12 +189,18 @@ function dragGhost(e, row) {
 
 function renderTree() {
   const el = $('tree'); const rows = [];
+  const marks = new Map(), dirMarks = new Map();
+  for (const f of files) {
+    const m = peerDots(f.id) + (unread.has(f.id) ? dot : '');
+    marks.set(f.id, m);
+    if (m) f.path.split('/').slice(0, -1).reduce((p, d) => (dirMarks.set(p += d, (dirMarks.get(p) || '') + m), p + '/'), '');
+  }
   for (const r of flatten(buildTree(), openFolders)) {
     const row = document.createElement('div');
     row.draggable = true;
     if (r.kind === 'dir') {
       row.className = 'node folder' + (r.open ? ' open' : ''); row.style.cssText = toneStyle(r.hue);
-      row.innerHTML = `${connectors(r)}${ICON.chev}${r.open ? ICON.folderOpen : ICON.folder}<span class="name">${esc(r.name)}</span>`;
+      row.innerHTML = `${connectors(r)}${ICON.chev}${r.open ? ICON.folderOpen : ICON.folder}<span class="name">${esc(r.name)}</span>${r.open ? '' : dirMarks.get(r.path) || ''}`;
       row.onclick = () => { r.open ? openFolders.delete(r.key) : openFolders.add(r.key); saveOpen(); renderTree(); };
       row.oncontextmenu = (e) => ctxMenu(e, { dir: r.path });
       row.ondragstart = (e) => { drag = { dir: r.path }; e.dataTransfer.effectAllowed = 'move'; dragGhost(e, row); e.dataTransfer.setData('text/plain', r.path); };
@@ -196,7 +208,7 @@ function renderTree() {
     } else {
       const f = r.file;
       row.className = 'node file' + (cur?.id === f.id ? ' sel' : '');
-      row.innerHTML = `${connectors(r)}${ICON.note}<span class="name">${esc(baseName(f.path))}</span>`;
+      row.innerHTML = `${connectors(r)}${ICON.note}<span class="name">${esc(baseName(f.path))}</span>${marks.get(f.id)}`;
       row.onclick = () => openFile(f.id);
       row.oncontextmenu = (e) => ctxMenu(e, { file: f });
       row.ondragstart = (e) => { drag = { file: f }; e.dataTransfer.effectAllowed = 'move'; dragGhost(e, row); e.dataTransfer.setData('text/plain', f.path); };
@@ -417,7 +429,7 @@ function closeCurrent(msg) {
   if (!cur) return;
   cur.view?.destroy(); cur.awareness.destroy(); cur.ydoc.destroy(); cur = null;
   $('editor').innerHTML = msg ? `<p class="muted" style="padding:24px">${esc(msg)}</p>` : '';
-  $('title').textContent = 'No note open'; $('peers').textContent = '';
+  $('title').textContent = 'No note open';
   renderCount();
   renderTree();
 }
@@ -425,6 +437,7 @@ function closeCurrent(msg) {
 async function openFile(id) {
   const f = files.find((x) => x.id === id); if (!f) return;
   if (cur?.id === id) return;
+  unread.delete(id);
   closeCurrent();
   const ydoc = new Y.Doc();
   const awareness = new Awareness(ydoc);
@@ -437,7 +450,7 @@ async function openFile(id) {
     if (origin === 'remote') { if (added.length) awareness.setLocalState(awareness.getLocalState()); return; }
     inv('aware_update', { doc: id, update: toB64(encodeAwarenessUpdate(awareness, added.concat(updated, removed))) });
   });
-  awareness.on('change', renderPeers);
+  awareness.on('change', renderTree);
   const state = await inv('open_doc', { id });
   if (cur !== mine) return;
   Y.applyUpdate(ydoc, fromB64(state), 'remote');
@@ -460,14 +473,8 @@ async function openFile(id) {
   });
   renderPreview();
   if (!previewOn) mine.view.focus();
-  renderPeers();
+  renderTree();
   renderCount(mine.view.state.doc);
-}
-
-function renderPeers() {
-  if (!cur) return;
-  const others = [...cur.awareness.getStates().entries()].filter(([c, s]) => c !== cur.ydoc.clientID && s.user).map(([, s]) => s.user.name);
-  $('peers').textContent = others.length ? 'also here: ' + others.join(', ') : '';
 }
 
 // ---------- search / switcher ----------
@@ -678,9 +685,14 @@ async function listen() {
     const { id, update } = e.payload;
     if (id === 'manifest') refreshFiles();
     else if (cur && cur.id === id) Y.applyUpdate(cur.ydoc, fromB64(update), 'remote');
+    else { unread.add(id); renderTree(); }
   });
   await T.event.listen('aware', (e) => {
-    if (cur && cur.id === e.payload.doc) applyAwarenessUpdate(cur.awareness, fromB64(e.payload.update), 'remote');
+    const { doc, update } = e.payload;
+    if (cur && cur.id === doc) { applyAwarenessUpdate(cur.awareness, fromB64(update), 'remote'); return; }
+    let a = presence.get(doc);
+    if (!a) { a = new Awareness(new Y.Doc()); a.setLocalState(null); a.on('change', renderTree); presence.set(doc, a); }
+    applyAwarenessUpdate(a, fromB64(update), 'remote');
   });
   await T.event.listen('net', (e) => {
     netState = { online: e.payload.state === 'online', msg: e.payload.msg || '' };
