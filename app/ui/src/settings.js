@@ -1,5 +1,5 @@
 // User settings that live in localStorage, plus the word counter.
-const DEFAULTS = { words: true, spellcheck: true, scale: 'normal', theme: 'system' };
+const DEFAULTS = { words: true, spellcheck: true, scale: 'normal', theme: 'system', avatar: 'raccoon' };
 export const SCALES = { small: 0.9, normal: 1, large: 1.15, huge: 1.3 };
 
 export function loadSettings(storage = globalThis.localStorage) {

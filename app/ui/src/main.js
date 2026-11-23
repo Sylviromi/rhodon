@@ -18,7 +18,7 @@ import themes from './themes.json';
 import { themeVars, mix, orderBySimilarity, tierOf } from './theme.js';
 import { marked } from 'marked';
 import { get as getEmoji, has as hasEmoji } from 'node-emoji';
-import { ICON, flatten, connectors, toneStyle, setTheme } from './tree.js';
+import { ICON, AVATARS, flatten, connectors, toneStyle, setTheme } from './tree.js';
 import { editingKeymap } from './editing.js';
 import { tableField, tableKeymap } from './tables.js';
 import { markdownBrackets, markdownPairing } from './pairing.js';
@@ -161,9 +161,22 @@ let drag = null;
 const unread = new Set();
 const presence = new Map();
 const peersOf = (id) => { const a = cur?.id === id ? cur.awareness : presence.get(id); return a ? [...a.getStates()].filter(([c, st]) => st.user && c !== a.clientID).map(([, st]) => st.user) : []; };
-const peerDots = (id) => peersOf(id).map((u) => svg('M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z', `color:${esc(u.color)}`, `${esc(u.name)} is here`)).join('');
-const svg = (d, style, title) => `<svg class="mark" viewBox="0 0 24 24" style="${style}"><title>${title}</title><path fill="currentColor" d="${d}"/></svg>`;
-const dot = svg('M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a.996.996 0 0 0 0-1.41l-2.34-2.34a.996.996 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z', 'color:var(--accent)', 'New edits');
+const peerDots = (id) => peersOf(id).map((u) => svg((AVATARS[u.icon] || AVATARS.raccoon).svg, `color:${esc(u.color)}`, esc(u.name), '', '0 0 32 32')).join('');
+const svg = (inner, style, tip, cls = '', vb = '0 0 24 24') => `<span class="mark ${cls}" style="${style}" data-tip="${tip}"><svg viewBox="${vb}" fill="currentColor">${inner}</svg></span>`;
+const tip = Object.assign(document.createElement('div'), { id: 'tip', hidden: true });
+document.body.append(tip);
+$('tree').addEventListener('mouseover', (e) => {
+  const m = e.target.closest('.mark');
+  tip.hidden = !m;
+  if (!m) return;
+  tip.textContent = m.dataset.tip;
+  tip.style.background = getComputedStyle(m).color;
+  tip.style.color = m.classList.contains('edit') ? 'var(--on-accent)' : '#fff';
+  const r = m.getBoundingClientRect();
+  tip.style.left = r.left + r.width / 2 - 10 + 'px'; tip.style.top = r.top - tip.offsetHeight - 6 + 'px';
+});
+$('tree').addEventListener('mouseleave', () => { tip.hidden = true; });
+const dot = svg('<path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a.996.996 0 0 0 0-1.41l-2.34-2.34a.996.996 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/>', 'color:var(--accent)', 'New edits', 'edit');
 
 function buildTree() {
   const root = { dirs: {}, files: [] };
@@ -187,6 +200,8 @@ function dragGhost(e, row) {
   setTimeout(() => g.remove());
 }
 
+const wrap = (m) => (m ? `<span class="marks">${m}</span>` : '');
+
 function renderTree() {
   const el = $('tree'); const rows = [];
   const marks = new Map(), dirMarks = new Map();
@@ -200,7 +215,7 @@ function renderTree() {
     row.draggable = true;
     if (r.kind === 'dir') {
       row.className = 'node folder' + (r.open ? ' open' : ''); row.style.cssText = toneStyle(r.hue);
-      row.innerHTML = `${connectors(r)}${ICON.chev}${r.open ? ICON.folderOpen : ICON.folder}<span class="name">${esc(r.name)}</span>${r.open ? '' : dirMarks.get(r.path) || ''}`;
+      row.innerHTML = `${connectors(r)}${ICON.chev}${r.open ? ICON.folderOpen : ICON.folder}<span class="name">${esc(r.name)}</span>${wrap(r.open ? '' : dirMarks.get(r.path))}`;
       row.onclick = () => { r.open ? openFolders.delete(r.key) : openFolders.add(r.key); saveOpen(); renderTree(); };
       row.oncontextmenu = (e) => ctxMenu(e, { dir: r.path });
       row.ondragstart = (e) => { drag = { dir: r.path }; e.dataTransfer.effectAllowed = 'move'; dragGhost(e, row); e.dataTransfer.setData('text/plain', r.path); };
@@ -208,7 +223,7 @@ function renderTree() {
     } else {
       const f = r.file;
       row.className = 'node file' + (cur?.id === f.id ? ' sel' : '');
-      row.innerHTML = `${connectors(r)}${ICON.note}<span class="name">${esc(baseName(f.path))}</span>${marks.get(f.id)}`;
+      row.innerHTML = `${connectors(r)}${ICON.note}<span class="name">${esc(baseName(f.path))}</span>${wrap(marks.get(f.id))}`;
       row.onclick = () => openFile(f.id);
       row.oncontextmenu = (e) => ctxMenu(e, { file: f });
       row.ondragstart = (e) => { drag = { file: f }; e.dataTransfer.effectAllowed = 'move'; dragGhost(e, row); e.dataTransfer.setData('text/plain', f.path); };
@@ -441,7 +456,7 @@ async function openFile(id) {
   closeCurrent();
   const ydoc = new Y.Doc();
   const awareness = new Awareness(ydoc);
-  awareness.setLocalStateField('user', { name: me.name, color: me.color, colorLight: me.color + '44' });
+  awareness.setLocalStateField('user', { name: me.name, color: me.color, icon: settings.avatar, colorLight: me.color + '44' });
   const mine = { id, path: f.path, ydoc, awareness, view: null };
   cur = mine;
   $('title').textContent = f.path; renderTree();
@@ -451,6 +466,7 @@ async function openFile(id) {
     inv('aware_update', { doc: id, update: toB64(encodeAwarenessUpdate(awareness, added.concat(updated, removed))) });
   });
   awareness.on('change', renderTree);
+  awareness.setLocalState(awareness.getLocalState());
   const state = await inv('open_doc', { id });
   if (cur !== mine) return;
   Y.applyUpdate(ydoc, fromB64(state), 'remote');
@@ -599,7 +615,7 @@ $('btn-settings').onclick = async () => {
   modal(`<div class="set-split no-themes"><div class="set-left">
     <div class="set-head"><h3>Settings</h3><span class="muted" style="font-size:12px;margin-left:auto;margin-right:10px">Esc to close</span><button id="s-x" class="icon" title="Close" aria-label="Close">${X}</button></div>
     <div class="set-sec">Profile</div>
-    <div class="set-group"><label class="set-row"><span><b>Name</b><small>Shown on your cursor to collaborators</small></span><input id="s-name" value="${esc(me.name)}"></label></div>
+    <div class="set-group"><div class="set-row"><span><b>Icon</b><small>Shown next to files you are in</small></span><div class="seg" id="s-avatar">${Object.entries(AVATARS).map(([k, a]) => `<button data-k="${k}" title="${a.label}" class="${k === settings.avatar ? 'on' : ''}"><svg viewBox="0 0 32 32" width="22" height="22" fill="currentColor" style="display:block">${a.svg}</svg></button>`).join('')}</div></div><label class="set-row"><span><b>Name</b><small>Shown on your cursor to collaborators</small></span><input id="s-name" value="${esc(me.name)}"></label></div>
     <div class="set-sec">Appearance</div>
     <div class="set-group"><div class="set-row"><span><b>Theme</b><small>Click to show or hide the list</small></span><div id="s-cur"></div></div><div class="set-row"><span><b>Interface size</b><small>Scales the whole app</small></span><div class="seg" id="s-scale">${Object.keys(SCALES).map((k) => `<button data-k="${k}" class="${k === settings.scale ? 'on' : ''}">${LABELS[k]}</button>`).join('')}</div></div></div>
     <div class="set-sec">Editor</div>
@@ -655,6 +671,12 @@ $('btn-settings').onclick = async () => {
       settings.scale = b.dataset.k; saveSettings(settings); applyScale();
       document.querySelectorAll('#s-scale button').forEach((x) => x.classList.toggle('on', x === b));
     });
+    document.querySelectorAll('#s-avatar button').forEach((b) => b.onclick = () => {
+      settings.avatar = b.dataset.k; saveSettings(settings);
+      const a = cur?.awareness, u = a?.getLocalState()?.user;
+      if (u) a.setLocalStateField('user', { ...u, icon: settings.avatar });
+      document.querySelectorAll('#s-avatar button').forEach((x) => x.classList.toggle('on', x === b));
+    });
     $('s-name').onchange = () => { me.name = $('s-name').value.trim() || me.name; $('s-name').value = me.name; localStorage.setItem('name', me.name); };
     $('s-words').onchange = () => { settings.words = $('s-words').checked; saveSettings(settings); renderCount(); };
     $('s-spell').onchange = () => {
@@ -681,6 +703,7 @@ function renderNet() {
 let listening = false;
 async function listen() {
   if (listening) return; listening = true;
+  setInterval(() => cur?.awareness.setLocalState(cur.awareness.getLocalState()), 5000);
   await T.event.listen('doc-update', (e) => {
     const { id, update } = e.payload;
     if (id === 'manifest') refreshFiles();
@@ -691,7 +714,7 @@ async function listen() {
     const { doc, update } = e.payload;
     if (cur && cur.id === doc) { applyAwarenessUpdate(cur.awareness, fromB64(update), 'remote'); return; }
     let a = presence.get(doc);
-    if (!a) { a = new Awareness(new Y.Doc()); a.setLocalState(null); a.on('change', renderTree); presence.set(doc, a); }
+    if (!a) { a = new Awareness(new Y.Doc()); a.setLocalState(null); a.on('change', renderTree); a.on('update', ({ added }) => { if (added.length) cur?.awareness.setLocalState(cur.awareness.getLocalState()); }); presence.set(doc, a); }
     applyAwarenessUpdate(a, fromB64(update), 'remote');
   });
   await T.event.listen('net', (e) => {

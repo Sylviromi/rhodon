@@ -43,7 +43,10 @@ aside { width:270px; flex:none; background:var(--panel); display:flex; flex-dire
 .node .ico { width:16px; height:16px; flex:none; margin-right:6px; }
 .node.folder { color:var(--text); font-weight:500; }
 .node.folder .ico { color:var(--ico); }
-.node .mark { width:14px; height:14px; margin-left:4px; flex:none; }
+.node .mark { width:24px; height:24px; margin-left:4px; flex:none; display:flex; align-items:center; justify-content:center; }
+.node .marks { display:flex; align-items:center; margin-left:auto; padding-left:4px; flex:none; }
+.node .mark.edit { width:15px; height:15px; }
+.node .mark svg { width:100%; height:100%; pointer-events:none; }
 .node.file { color:var(--fg); }
 .node.file .ico { color:var(--muted); }
 main { flex:1; display:flex; flex-direction:column; min-width:0; }
@@ -79,7 +82,9 @@ main { flex:1; display:flex; flex-direction:column; min-width:0; }
 .cm-task-box:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .cm-task-done { color:var(--muted); }
 .cm-task-done-text { text-decoration:line-through; }
-.cm-ySelectionInfo { font:11px system-ui; padding:1px 4px; border-radius:3px 3px 3px 0; opacity:1; top:-1.4em; }
+.cm-editor .cm-scroller .cm-ySelectionInfo { font:11px system-ui; padding:2px 6px; border-radius:5px; top:auto; bottom:100%; margin-bottom:5px; }
+.cm-editor .cm-scroller .cm-ySelectionInfo::after { content:""; position:absolute; left:0; top:100%; width:6px; height:5px; background:inherit; clip-path:polygon(0 0,100% 0,0 100%); }
+.cm-editor .cm-scroller .cm-ySelectionCaretDot { display:none; }
 .cm-header-1 { font-size:1.5em; } .cm-header-2 { font-size:1.3em; } .cm-header-3 { font-size:1.15em; }
 .sw-item { padding:5px 8px; border-radius:4px; cursor:pointer; } .sw-item.sel { background:var(--pick); }
 .invite-box { user-select:all; word-break:break-all; background:var(--bg); border:1px solid var(--line); padding:8px; border-radius:5px; max-height:140px; overflow:auto; font:12px ui-monospace, monospace; }
@@ -197,3 +202,6 @@ button.icon.done { color:var(--ok); }
 .res-t { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .res-more { margin:2px 0 0 52px; font-size:11px; color:var(--muted); opacity:.7; }
 .res mark { background:var(--accent-bg); color:var(--fg); border-radius:3px; padding:0 1px; box-shadow:0 0 0 1px var(--accent-bg); }
+#tip { position:fixed; z-index:50; pointer-events:none; font:11px system-ui; padding:2px 7px; border-radius:6px; white-space:nowrap; }
+#tip::after { content:""; position:absolute; left:6px; top:100%; width:8px; height:5px; background:inherit; clip-path:polygon(0 0,100% 0,50% 100%); }
+#tip[hidden] { display:none; }
