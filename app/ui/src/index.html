@@ -7,27 +7,50 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <header id="titlebar" data-tauri-drag-region>
+    <span class="brand" data-tauri-drag-region>Rhodon</span>
+    <span id="title" class="muted" data-tauri-drag-region>No note open</span>
+    <span id="count" class="muted"></span>
+    <span id="net" class="wait" data-tauri-drag-region></span>
+    <button id="btn-preview" class="icon" title="Rendered view" aria-label="Rendered view"><svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/></svg></button>
+    <div id="wincontrols">
+      <button id="win-min" class="winbtn" title="Minimize" aria-label="Minimize"><svg viewBox="0 0 12 12" width="12" height="12"><path d="M2 6h8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>
+      <button id="win-max" class="winbtn" title="Maximize" aria-label="Maximize"><svg viewBox="0 0 12 12" width="12" height="12"><rect x="2.5" y="2.5" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1.2"/></svg></button>
+      <button id="win-close" class="winbtn" title="Close" aria-label="Close"><svg viewBox="0 0 12 12" width="12" height="12"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>
+    </div>
+  </header>
 <div id="welcome" hidden><div class="card"></div></div>
 
 <div id="app" hidden>
-  <aside id="side">
-    <div class="side-top">
-      <input id="q" placeholder="Search notes  (Ctrl+Shift+F)">
-    </div>
-    <div id="tree"></div>
-    <div id="results" hidden></div>
-    <div class="side-bottom">
-      <button id="btn-vaults" title="Vaults" aria-label="Vaults"><svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M2 20h20v-4H2v4zm2-3h2v2H4v-2zM2 4v4h20V4H2zm4 3H4V5h2v2zm-4 7h20v-4H2v4zm2-3h2v2H4v-2z"/></svg></button>
-      <button id="btn-invite" title="Invite" aria-label="Invite"><svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M15 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm-9-2V7H4v3H1v2h3v3h2v-3h3v-2H6zm9 4c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg></button>
-      <button id="btn-settings" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.48.48 0 0 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"/></svg></button>
-    </div>
-  </aside>
-  <div id="resizer" role="separator" aria-orientation="vertical"></div>
-  <main>
-    <div id="titlebar"><span id="title" class="muted">No note open</span><span id="count" class="muted"></span><span id="net" class="wait"></span><button id="btn-preview" title="Rendered view" aria-label="Rendered view"><svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/></svg></button></div>
-    <div id="editor"></div>
-    <div id="preview" hidden></div>
-  </main>
+  <div id="layout">
+    <aside id="side">
+      <div class="side-top">
+        <input id="q" placeholder="Search notes  (Ctrl+Shift+F)">
+      </div>
+      <div id="tree"></div>
+      <div id="results" hidden></div>
+      <div class="side-bottom">
+        <button id="btn-vaults" title="Vaults" aria-label="Vaults"><svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M2 20h20v-4H2v4zm2-3h2v2H4v-2zM2 4v4h20V4H2zm4 3H4V5h2v2zm-4 7h20v-4H2v4zm2-3h2v2H4v-2z"/></svg></button>
+        <button id="btn-invite" title="Invite" aria-label="Invite"><svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M15 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm-9-2V7H4v3H1v2h3v3h2v-3h3v-2H6zm9 4c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg></button>
+        <button id="btn-settings" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.48.48 0 0 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"/></svg></button>
+      </div>
+    </aside>
+    <div id="resizer" role="separator" aria-orientation="vertical"></div>
+    <main>
+      <div id="editor"></div>
+      <div id="preview" hidden></div>
+    </main>
+  </div>
+</div>
+<div id="resizers" aria-hidden="true">
+  <div class="rz n" data-dir="North"></div>
+  <div class="rz s" data-dir="South"></div>
+  <div class="rz w" data-dir="West"></div>
+  <div class="rz e" data-dir="East"></div>
+  <div class="rz nw" data-dir="NorthWest"></div>
+  <div class="rz ne" data-dir="NorthEast"></div>
+  <div class="rz sw" data-dir="SouthWest"></div>
+  <div class="rz se" data-dir="SouthEast"></div>
 </div>
 <div id="ctx" hidden></div>
 <div id="modal" hidden><div id="modal-wrap"><div class="card" id="modal-card"></div></div></div>

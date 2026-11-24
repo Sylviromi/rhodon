@@ -29,6 +29,26 @@ import { SCALES, loadSettings, saveSettings, countWords, spellcheckAttrs } from 
 const T = window.__TAURI__;
 const inv = (cmd, args) => T.core.invoke(cmd, args);
 const $ = (id) => document.getElementById(id);
+const appWindow = (() => { try { return T.window?.getCurrentWindow?.() ?? null; } catch { return null; } })();
+const winCall = (name) => (...args) => {
+  try {
+    const result = appWindow?.[name]?.(...args);
+    if (result && typeof result.catch === 'function') result.catch(() => {});
+  } catch {}
+};
+$('win-min').onclick = winCall('minimize');
+$('win-max').onclick = winCall('toggleMaximize');
+$('win-close').onclick = winCall('close');
+$('titlebar').ondblclick = (e) => { if (!e.target.closest('button')) winCall('toggleMaximize')(); };
+for (const el of document.querySelectorAll('.rz')) {
+  el.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    try {
+      const result = appWindow?.startResizeDragging?.(el.dataset.dir);
+      if (result && typeof result.catch === 'function') result.catch(() => {});
+    } catch {}
+  });
+}
 const toB64 = (u8) => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
 const fromB64 = (b) => Uint8Array.from(atob(b), (c) => c.charCodeAt(0));
 const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -149,6 +169,7 @@ async function wireVaultForm() {
   $('w-path').value = await inv('default_dir');
 }
 async function showWelcome() {
+  document.body.classList.add('welcome');
   $('app').hidden = true; $('welcome').hidden = false;
   $('welcome').firstElementChild.innerHTML = `<div class="set-head"><h3>Rhodon</h3></div><p class="muted w-sub">End-to-end encrypted notes. The server only ever sees ciphertext.</p>${vaultForm()}`;
   await wireVaultForm();
@@ -725,6 +746,7 @@ async function listen() {
 }
 
 async function showApp() {
+  document.body.classList.remove('welcome');
   $('welcome').hidden = true; $('app').hidden = false;
   const info = await inv('app_state');
   if (!info.vault.server) { netState = { online: false, msg: 'local only' }; renderNet(); }
