@@ -448,14 +448,17 @@ marked.use({
   ],
 });
 let previewOn = false;
+const emptyPane = (msg) => msg ? `<div class="md"><p class="muted" style="padding:24px">${esc(msg)}</p></div>` : '';
 function renderPreview(doc) {
   if (!previewOn) return;
-  const text = doc ? doc.toString() : cur?.view?.state.doc.toString() ?? '';
+  if (!cur?.view) { $('preview').innerHTML = emptyPane('No note open'); return; }
+  const text = doc ? doc.toString() : cur.view.state.doc.toString();
   $('preview').innerHTML = '<div class="md">' + marked.parse(text) + '</div>';
 }
 $('preview').onclick = (e) => {
   if (e.target.classList.contains('cm-task-box')) {
     e.preventDefault();
+    if (!cur?.view) return;
     const n = [...$('preview').querySelectorAll('.cm-task-box')].indexOf(e.target);
     const { state } = cur.view;
     for (let i = 1, k = 0; i <= state.doc.lines; i++) {
@@ -490,7 +493,10 @@ function renderCount(doc) {
 function closeCurrent(msg) {
   if (!cur) return;
   cur.view?.destroy(); cur.awareness.destroy(); cur.ydoc.destroy(); cur = null;
-  $('editor').innerHTML = msg ? `<p class="muted" style="padding:24px">${esc(msg)}</p>` : '';
+  // Both panes are cleared so a closed note can never leave its preview behind.
+  // The notice goes into the pane the reader is actually looking at.
+  $('editor').innerHTML = !previewOn && msg ? `<p class="muted" style="padding:24px">${esc(msg)}</p>` : '';
+  $('preview').innerHTML = previewOn ? emptyPane(msg || 'No note open') : '';
   $('title').textContent = 'No note open';
   renderCount();
   renderTree();
