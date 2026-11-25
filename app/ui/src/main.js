@@ -26,7 +26,7 @@ import { autocompletion, closeBrackets, closeBracketsKeymap } from '@codemirror/
 import { wikiCompletion } from './completions.js';
 import { SCALES, loadSettings, saveSettings, countWords, spellcheckAttrs } from './settings.js';
 import { createInvoker, createReporter } from './ipc.js';
-import { SafeAwareness } from './presence.js';
+import { SafeAwareness, stalePresence } from './presence.js';
 import { sanitizePreviewHtml } from './preview-html.js';
 
 const T = window.__TAURI__;
@@ -219,6 +219,7 @@ let dirs = [];
 let drag = null;
 const unread = new Set();
 const presence = new Map();
+const presenceSeen = new Map();
 const peersOf = (id) => { const a = cur?.id === id ? cur.awareness : presence.get(id); return a ? [...a.getStates()].filter(([c, st]) => st.user && c !== a.clientID).map(([, st]) => st.user) : []; };
 const peerDots = (id) => peersOf(id).map((u) => svg((AVATARS[u.icon] || AVATARS.raccoon).svg, `color:${esc(u.color)}`, esc(u.name), '', '0 0 32 32')).join('');
 const svg = (inner, style, tip, cls = '', vb = '0 0 24 24') => `<span class="mark ${cls}" style="${style}" data-tip="${tip}"><svg viewBox="${vb}" fill="currentColor">${inner}</svg></span>`;
@@ -545,6 +546,8 @@ async function openFile(id) {
   closeCurrent();
   const ydoc = new Y.Doc();
   const awareness = new SafeAwareness(ydoc);
+  // This note now has a live awareness; drop the background copy if any.
+  presence.get(id)?.destroy(); presence.delete(id); presenceSeen.delete(id);
   awareness.setLocalStateField('user', { name: me.name, color: me.color, icon: settings.avatar, colorLight: me.color + '44' });
   const mine = { id, path: f.path, ydoc, awareness, view: null };
   cur = mine;
@@ -849,6 +852,20 @@ const onEvent = (name, fn) => (e) => { try { fn(e); } catch (error) { reporter.r
 async function listen() {
   if (listening) return; listening = true;
   setInterval(() => cur?.awareness.setLocalState(cur.awareness.getLocalState()), 5000);
+  // Presence for notes that are not open is only kept so the tree can show who
+  // is there; drop it once the peer went quiet instead of holding a doc forever.
+  setInterval(() => {
+    const stale = stalePresence(presenceSeen, { keep: cur?.id });
+    if (!stale.length) return;
+    for (const doc of stale) {
+      const a = presence.get(doc);
+      a?.destroy();
+      a?.doc?.destroy();
+      presence.delete(doc);
+      presenceSeen.delete(doc);
+    }
+    renderTree();
+  }, 60000);
   const handlers = {
     'doc-update': onEvent('doc-update', (e) => {
       const { id, update } = e.payload;
@@ -861,6 +878,7 @@ async function listen() {
       if (cur && cur.id === doc) { applyAwarenessUpdate(cur.awareness, fromB64(update), 'remote'); return; }
       let a = presence.get(doc);
       if (!a) { a = new SafeAwareness(new Y.Doc()); a.setLocalState(null); a.on('change', renderTree); a.on('update', ({ added }) => { if (added.length) cur?.awareness.setLocalState(cur.awareness.getLocalState()); }); presence.set(doc, a); }
+      presenceSeen.set(doc, Date.now());
       applyAwarenessUpdate(a, fromB64(update), 'remote');
     }),
     net: onEvent('net', (e) => {
