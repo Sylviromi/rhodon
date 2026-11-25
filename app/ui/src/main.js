@@ -704,9 +704,11 @@ $('btn-vaults').onclick = guard(async () => {
   const CHECK = '<svg class="vcheck" viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>';
   const PLUS = '<svg class="ico" viewBox="0 0 24 24"><path fill="currentColor" d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6z"/></svg>';
   const BIN = '<svg class="ico" viewBox="0 0 24 24"><path fill="currentColor" d="M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>';
+  const INTO = '<svg class="ico" viewBox="0 0 24 24"><path fill="currentColor" d="M19 15v4H5v-4H3v6h18v-6zM11 4v8.17L7.41 8.59 6 10l6 6 6-6-1.41-1.41L13 12.17V4z"/></svg>';
+  const OUT = '<svg class="ico" viewBox="0 0 24 24"><path fill="currentColor" d="M19 15v4H5v-4H3v6h18v-6zM12 4l-6 6 1.41 1.41L11 7.83V16h2V7.83l3.59 3.58L18 10z"/></svg>';
   dlg('Vaults', `<div class="set-group">${vs.map((v, i) => `<div class="set-row pick${v.active ? ' active' : ''}${v.missing ? ' missing' : ''}" data-i="${i}" title="${esc(v.path)}">${DB}<span><b>${esc(v.name || v.path)}</b><small class="mono">${esc(v.path)}</small></span>${v.active ? CHECK : ''}</div>`).join('')}<div class="set-row pick" id="v-new">${PLUS}<span><b>New or join vault</b><small>Create an empty vault or join one with an invite</small></span></div></div>
     <div class="set-sec">Notes</div>
-    <div class="set-group"><div class="set-row pick" id="v-trash">${BIN}<span><b>Trash</b><small>Deleted notes kept on this device</small></span></div></div>`, (close) => {
+    <div class="set-group"><div class="set-row pick" id="v-import">${INTO}<span><b>Import notes from folder</b><small>Add every .md file under a folder</small></span></div><div class="set-row pick" id="v-export">${OUT}<span><b>Export notes to folder</b><small>Write the vault as plain markdown files</small></span></div><div class="set-row pick" id="v-trash">${BIN}<span><b>Trash</b><small>Deleted notes kept on this device</small></span></div></div>`, (close) => {
     document.querySelectorAll('.set-row.pick[data-i]').forEach((b) => b.onclick = async () => {
       const v = vs[b.dataset.i];
       if (v.missing) { alert('This vault folder is missing. Move it back, or open another vault.'); return; }
@@ -714,6 +716,19 @@ $('btn-vaults').onclick = guard(async () => {
       location.reload();
     });
     $('v-new').onclick = () => { document.querySelector('.set-split').classList.remove('no-themes'); $('w-name').focus(); };
+    $('v-import').onclick = guard(async () => {
+      const d = await T.dialog.open({ directory: true });
+      if (!d) return;
+      const r = await inv('import_folder', { path: d });
+      await refreshFiles();
+      alert(`Imported ${r.imported} note${r.imported === 1 ? '' : 's'}${r.skipped ? `, skipped ${r.skipped}` : ''}.`);
+    });
+    $('v-export').onclick = guard(async () => {
+      const d = await T.dialog.open({ directory: true });
+      if (!d) return;
+      const n = await inv('export_vault', { path: d });
+      alert(`Exported ${n} note${n === 1 ? '' : 's'} to ${d}.`);
+    });
     $('v-trash').onclick = () => showTrash();
     wireVaultForm();
   }, `<h3 class="w-h">New or join vault</h3>${vaultForm()}`);

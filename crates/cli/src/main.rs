@@ -9,6 +9,8 @@ const USAGE: &str = "rhodon <command>
   join <dir> <invite>                    join an existing vault into <dir>
   scan <dir>                             fold on-disk edits into the vault and push them
   sync <dir> [--once]                    live sync (default) or one-shot push/pull
+  export <dir> <dest>                    write every note as markdown into <dest>
+  import <dir> <src>                     add every .md under <src> as a note
   compact <dir>                          replace the server's update history with one snapshot per doc
   status <dir>                           show vault, files and sync state";
 
@@ -40,6 +42,19 @@ async fn main() -> Result<()> {
         Some("sync") => {
             let v = open(&dir()?)?.shared();
             sync(&v, if a.iter().any(|x| x == "--once") { Mode::Once } else { Mode::Live }, &log).await?;
+        }
+        Some("export") => {
+            let dest = a.get(2).map(PathBuf::from).ok_or_else(|| anyhow::anyhow!("missing <dest>\n{USAGE}"))?;
+            let mut v = open(&dir()?)?;
+            let n = v.export_markdown(&dest)?;
+            println!("exported {n} notes to {}", dest.display());
+        }
+        Some("import") => {
+            let src = a.get(2).map(PathBuf::from).ok_or_else(|| anyhow::anyhow!("missing <src>\n{USAGE}"))?;
+            let mut v = open(&dir()?)?;
+            let report = v.import_markdown(&src)?;
+            println!("imported {} notes, skipped {}", report.imported, report.skipped);
+            sync(&v.shared(), Mode::Once, &log).await?;
         }
         Some("compact") => sync(&open(&dir()?)?.shared(), Mode::Compact, &log).await?,
         Some("status") => {

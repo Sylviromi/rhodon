@@ -455,6 +455,21 @@ async fn empty_trash(st: State<'_, AppState>) -> R<usize> {
 }
 
 #[tauri::command]
+async fn export_vault(st: State<'_, AppState>, path: String) -> R<usize> {
+    with_vault(&st, |v, _| v.export_markdown(Path::new(&path))).await
+}
+
+#[tauri::command]
+async fn import_folder(st: State<'_, AppState>, path: String) -> R<rhodon_core::vault::ImportReport> {
+    with_vault(&st, |v, c| {
+        let report = v.import_markdown(Path::new(&path))?;
+        let _ = c.send(Cmd::Poke);
+        Ok(report)
+    })
+    .await
+}
+
+#[tauri::command]
 async fn search(st: State<'_, AppState>, q: String) -> R<Vec<serde_json::Value>> {
     with_vault(&st, |v, _| Ok(v.search(&q).into_iter().map(|(id, path, lines, count)| json!({ "id": id, "path": path, "lines": lines.into_iter().map(|(n, t)| json!({ "n": n, "t": t })).collect::<Vec<_>>(), "count": count })).collect())).await
 }
@@ -508,7 +523,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
-            app_state, net_state, default_dir, invite_name, open_url, note_index, list_vaults, switch_vault, create_vault, join_vault, list_files, open_doc, doc_update, aware_update, create_file, rename_file, delete_file, create_dir, rename_dir, delete_dir, list_dirs, list_trash, restore_trash, purge_trash, empty_trash, search, invite, read_image, debug_log
+            app_state, net_state, default_dir, invite_name, open_url, note_index, list_vaults, switch_vault, create_vault, join_vault, list_files, open_doc, doc_update, aware_update, create_file, rename_file, delete_file, create_dir, rename_dir, delete_dir, list_dirs, list_trash, restore_trash, purge_trash, empty_trash, export_vault, import_folder, search, invite, read_image, debug_log
         ])
         .build(tauri::generate_context!())
         .expect("error building app")

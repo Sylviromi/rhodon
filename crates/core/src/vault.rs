@@ -100,6 +100,7 @@ fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
 }
 
 const TRASH_LIMIT: usize = 200;
+const IMPORT_SIZE_LIMIT: u64 = 2 * 1024 * 1024;
 
 fn now_secs() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
@@ -119,6 +120,37 @@ pub struct Trashed {
     pub key: String,
     pub path: String,
     pub deleted_at: u64,
+}
+
+#[derive(Serialize)]
+pub struct ImportReport {
+    pub imported: usize,
+    pub skipped: usize,
+}
+
+fn collect_md(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>, skipped: &mut usize) -> Result<()> {
+    for e in std::fs::read_dir(dir)? {
+        let e = e?;
+        let p = e.path();
+        let name = e.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') {
+            continue;
+        }
+        let ft = e.file_type()?;
+        if ft.is_symlink() {
+            continue;
+        }
+        if ft.is_dir() {
+            collect_md(root, &p, out, skipped)?;
+        } else if p.extension().is_some_and(|x| x == "md") {
+            if e.metadata().map(|m| m.len() > IMPORT_SIZE_LIMIT).unwrap_or(true) {
+                *skipped += 1;
+                continue;
+            }
+            out.push((p.strip_prefix(root)?.to_string_lossy().replace('\\', "/"), p));
+        }
+    }
+    Ok(())
 }
 
 fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, String>) -> Result<()> {
@@ -532,6 +564,57 @@ impl Vault {
         Ok(n)
     }
 
+    /// Write every note as plain markdown into `dest`, keeping the folder layout.
+    pub fn export_markdown(&mut self, dest: &Path) -> Result<usize> {
+        std::fs::create_dir_all(dest).context("could not create the export folder")?;
+        let root = std::fs::canonicalize(&self.dir).unwrap_or_else(|_| self.dir.clone());
+        let target = std::fs::canonicalize(dest)?;
+        if target.starts_with(&root) {
+            bail!("choose a folder outside the vault");
+        }
+        let mut n = 0;
+        for (id, path) in self.entries() {
+            if !safe_path(&path) {
+                continue;
+            }
+            let full = target.join(&path);
+            if let Some(parent) = full.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            write_atomic(&full, self.text(&id).as_bytes())?;
+            n += 1;
+        }
+        Ok(n)
+    }
+
+    /// Add every markdown file from `src` as a note, keeping relative paths.
+    /// Existing paths are left alone and reported as skipped.
+    pub fn import_markdown(&mut self, src: &Path) -> Result<ImportReport> {
+        let root = std::fs::canonicalize(src).context("folder not found")?;
+        let mut found = Vec::new();
+        let mut report = ImportReport { imported: 0, skipped: 0 };
+        collect_md(&root, &root, &mut found, &mut report.skipped)?;
+        let mut existing: HashSet<String> = self.entries().values().cloned().collect();
+        for (rel, p) in found {
+            if existing.contains(&rel) || !safe_path(&rel) {
+                report.skipped += 1;
+                continue;
+            }
+            match std::fs::read_to_string(&p) {
+                Ok(text) => {
+                    self.add_file_with(&rel, &text)?;
+                    existing.insert(rel);
+                    report.imported += 1;
+                }
+                Err(_) => report.skipped += 1,
+            }
+        }
+        if report.imported > 0 {
+            self.flush()?;
+        }
+        Ok(report)
+    }
+
     pub fn dirs(&mut self) -> std::collections::BTreeSet<String> {
         let d = self.doc(MANIFEST);
         let m = d.get_or_insert_map("dirs");
@@ -877,7 +960,39 @@ mod tests {
         assert!(v.list_trash().iter().any(|t| t.path == "f/b.md"), "folder deletes go to trash");
         v.empty_trash().unwrap();
         assert!(v.list_trash().is_empty());
+        assert!(!v.trash_dir().join("missing.json").exists());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn export_and_import_markdown() {
+        let base = std::env::temp_dir().join(format!("rhodon-io-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (va, out, src) = (base.join("va"), base.join("out"), base.join("src"));
+        let mut v = Vault::create(&va, None, None).unwrap();
+        let id = v.create_file("notes/one").unwrap();
+        v.set_text_for_test(&id, "# one\n");
+        v.flush().unwrap();
+
+        assert_eq!(v.export_markdown(&out).unwrap(), 1);
+        assert_eq!(std::fs::read_to_string(out.join("notes/one.md")).unwrap(), "# one\n");
+        assert!(v.export_markdown(&va.join("copy")).is_err(), "refuses to export into the vault");
+
+        std::fs::create_dir_all(src.join("sub")).unwrap();
+        std::fs::write(src.join("sub/two.md"), "two").unwrap();
+        std::fs::create_dir_all(src.join("notes")).unwrap();
+        std::fs::write(src.join("notes/one.md"), "already there").unwrap();
+        std::fs::write(src.join(".hidden.md"), "hidden").unwrap();
+        std::fs::write(src.join("skip.txt"), "text").unwrap();
+
+        let report = v.import_markdown(&src).unwrap();
+        assert_eq!(report.imported, 1, "only sub/two.md is new");
+        assert_eq!(report.skipped, 1, "the existing path is skipped");
+        let entries = v.entries();
+        let two = entries.iter().find(|(_, p)| *p == "sub/two.md").expect("imported note").0.clone();
+        assert_eq!(v.text(&two), "two");
+        assert!(!entries.values().any(|p| p == ".hidden.md"));
+        std::fs::remove_dir_all(&base).ok();
     }
 
     #[test]
