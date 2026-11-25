@@ -45,7 +45,14 @@ function showIpcError({ cmd, error, message, suppressed }) {
 const reporter = createReporter(showIpcError);
 const inv = createInvoker((cmd, args) => T.core.invoke(cmd, args), reporter);
 // Fire-and-forget calls: the failure is already reported, don't leak a rejection.
-const fire = (cmd, args) => { inv(cmd, args).catch(() => {}); };
+// The promises are tracked so a vault switch can wait for in-flight edits.
+const pendingWrites = new Set();
+const fire = (cmd, args) => {
+  const p = inv(cmd, args);
+  pendingWrites.add(p);
+  p.catch(() => {}).finally(() => pendingWrites.delete(p));
+};
+const drainWrites = async () => { while (pendingWrites.size) await Promise.allSettled([...pendingWrites]); };
 // Optional reads (preview images) are expected to miss; don't report or toast them.
 const quietInv = (cmd, args) => Promise.resolve().then(() => T.core.invoke(cmd, args));
 // Async UI handlers: failures are reported by inv, so only swallow the rejection.
@@ -183,6 +190,7 @@ async function wireVaultForm() {
     $('w-err').textContent = '';
     try {
       const main = $('w-path').value.trim(), name = $('w-name').value.trim();
+      await drainWrites();
       if (joinMode) await inv('join_vault', { main, name, invite: $('w-invite').value.trim() });
       else await inv('create_vault', { main, name });
       location.reload();
@@ -670,7 +678,7 @@ $('btn-vaults').onclick = guard(async () => {
   dlg('Vaults', `<div class="set-group">${vs.map((v, i) => `<div class="set-row pick${v.active ? ' active' : ''}" data-i="${i}" title="${esc(v.path)}">${DB}<span><b>${esc(v.name || v.path)}</b><small class="mono">${esc(v.path)}</small></span>${v.active ? CHECK : ''}</div>`).join('')}<div class="set-row pick" id="v-new">${PLUS}<span><b>New or join vault</b><small>Create an empty vault or join one with an invite</small></span></div></div>`, (close) => {
     document.querySelectorAll('.set-row.pick[data-i]').forEach((b) => b.onclick = async () => {
       const v = vs[b.dataset.i];
-      if (!v.active) await inv('switch_vault', { path: v.path });
+      if (!v.active) { await drainWrites(); await inv('switch_vault', { path: v.path }); }
       location.reload();
     });
     $('v-new').onclick = () => { document.querySelector('.set-split').classList.remove('no-themes'); $('w-name').focus(); };
