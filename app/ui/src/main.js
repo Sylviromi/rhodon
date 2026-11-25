@@ -198,10 +198,11 @@ async function wireVaultForm() {
   };
   try { $('w-path').value = await inv('default_dir'); } catch { $('w-path').value = ''; }
 }
-async function showWelcome() {
+async function showWelcome(error) {
   document.body.classList.add('welcome');
   $('app').hidden = true; $('welcome').hidden = false;
-  $('welcome').firstElementChild.innerHTML = `<div class="set-head"><h3>Rhodon</h3></div><p class="muted w-sub">End-to-end encrypted notes. The server only ever sees ciphertext.</p>${vaultForm()}`;
+  const notice = error ? `<p class="err" style="margin:0 2px 12px">Could not open ${esc(error.path || 'the last vault')}: ${esc(error.message || 'unknown error')}</p>` : '';
+  $('welcome').firstElementChild.innerHTML = `<div class="set-head"><h3>Rhodon</h3></div><p class="muted w-sub">End-to-end encrypted notes. The server only ever sees ciphertext.</p>${notice}${vaultForm()}`;
   await wireVaultForm();
 }
 function showFatal(error) {
@@ -677,9 +678,10 @@ $('btn-vaults').onclick = guard(async () => {
   const DB = '<svg class="ico" viewBox="0 0 24 24"><path fill="currentColor" d="M2 20h20v-4H2v4zm2-3h2v2H4v-2zM2 4v4h20V4H2zm4 3H4V5h2v2zm-4 7h20v-4H2v4zm2-3h2v2H4v-2z"/></svg>';
   const CHECK = '<svg class="vcheck" viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>';
   const PLUS = '<svg class="ico" viewBox="0 0 24 24"><path fill="currentColor" d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6z"/></svg>';
-  dlg('Vaults', `<div class="set-group">${vs.map((v, i) => `<div class="set-row pick${v.active ? ' active' : ''}" data-i="${i}" title="${esc(v.path)}">${DB}<span><b>${esc(v.name || v.path)}</b><small class="mono">${esc(v.path)}</small></span>${v.active ? CHECK : ''}</div>`).join('')}<div class="set-row pick" id="v-new">${PLUS}<span><b>New or join vault</b><small>Create an empty vault or join one with an invite</small></span></div></div>`, (close) => {
+  dlg('Vaults', `<div class="set-group">${vs.map((v, i) => `<div class="set-row pick${v.active ? ' active' : ''}${v.missing ? ' missing' : ''}" data-i="${i}" title="${esc(v.path)}">${DB}<span><b>${esc(v.name || v.path)}</b><small class="mono">${esc(v.path)}</small></span>${v.active ? CHECK : ''}</div>`).join('')}<div class="set-row pick" id="v-new">${PLUS}<span><b>New or join vault</b><small>Create an empty vault or join one with an invite</small></span></div></div>`, (close) => {
     document.querySelectorAll('.set-row.pick[data-i]').forEach((b) => b.onclick = async () => {
       const v = vs[b.dataset.i];
+      if (v.missing) { alert('This vault folder is missing. Move it back, or open another vault.'); return; }
       if (!v.active) { await drainWrites(); await inv('switch_vault', { path: v.path }); }
       location.reload();
     });
@@ -845,7 +847,7 @@ async function showApp() {
 (async () => {
   try {
     const st = await inv('app_state');
-    if (st.vault) await showApp(); else await showWelcome();
+    if (st.vault) await showApp(); else await showWelcome(st.error);
   } catch (error) { showFatal(error); }
 })();
 

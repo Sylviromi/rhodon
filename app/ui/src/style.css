@@ -233,3 +233,4 @@ button.icon.done { color:var(--ok); }
 #preview a.img-remote { display:inline; color:var(--muted); text-decoration:none; border-bottom:1px dashed var(--line); word-break:break-all; }
 #preview a.img-remote::before { content:"↗ "; }
 #preview a.img-remote:hover { color:var(--accent); }
+.set-row.pick.missing { opacity:.6; cursor:not-allowed; }
