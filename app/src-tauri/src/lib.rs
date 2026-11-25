@@ -168,6 +168,45 @@ fn open_url(url: String) -> R<()> {
     open::that(target).map_err(e)
 }
 
+fn image_rel_path(path: &str) -> Option<&str> {
+    // A leading "./" is a harmless way to write a note-relative path.
+    let path = path.trim_start_matches("./");
+    if path.is_empty() || path.starts_with('/') || path.contains(['\\', '\0']) || path.contains("//") {
+        return None;
+    }
+    path.split('/').all(|s| !s.is_empty() && !s.starts_with('.')).then_some(path)
+}
+
+fn image_mime(path: &str) -> Option<&'static str> {
+    let ext = Path::new(path).extension()?.to_str()?.to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        "avif" => Some("image/avif"),
+        _ => None,
+    }
+}
+
+#[tauri::command]
+async fn read_image(st: State<'_, AppState>, path: String) -> R<String> {
+    let rel = image_rel_path(&path).ok_or("unsupported image")?;
+    let mime = image_mime(rel).ok_or("unsupported image")?;
+    let root = with_vault(&st, |v, _| Ok(v.dir.clone())).await?;
+    let root = std::fs::canonicalize(&root).map_err(|_| "image not found".to_string())?;
+    let file = std::fs::canonicalize(root.join(rel)).map_err(|_| "image not found".to_string())?;
+    let md = std::fs::metadata(&file).map_err(|_| "image not found".to_string())?;
+    if !file.starts_with(&root) || !md.is_file() {
+        return Err("image not found".into());
+    }
+    if md.len() > 8 * 1024 * 1024 {
+        return Err("image too large".into());
+    }
+    let bytes = std::fs::read(&file).map_err(|_| "image not found".to_string())?;
+    Ok(format!("data:{mime};base64,{}", B64.encode(bytes)))
+}
+
 #[derive(Serialize)]
 struct NoteOutline {
     path: String,
@@ -404,7 +443,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
-            app_state, net_state, default_dir, invite_name, open_url, note_index, list_vaults, switch_vault, create_vault, join_vault, list_files, open_doc, doc_update, aware_update, create_file, rename_file, delete_file, create_dir, rename_dir, delete_dir, list_dirs, search, invite, debug_log
+            app_state, net_state, default_dir, invite_name, open_url, note_index, list_vaults, switch_vault, create_vault, join_vault, list_files, open_doc, doc_update, aware_update, create_file, rename_file, delete_file, create_dir, rename_dir, delete_dir, list_dirs, search, invite, read_image, debug_log
         ])
         .build(tauri::generate_context!())
         .expect("error building app")
@@ -418,4 +457,31 @@ pub fn run() {
                 });
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rel_paths() {
+        for bad in ["../x.png", "/abs.png", "a/../b.png", "a\\b.png", "", ".hidden.png", "a//b.png", "a/./b.png", "a/\0b.png"] {
+            assert_eq!(image_rel_path(bad), None, "{bad:?}");
+        }
+        assert_eq!(image_rel_path("img/pic.png"), Some("img/pic.png"));
+        assert_eq!(image_rel_path("a/b/c.jpg"), Some("a/b/c.jpg"));
+        assert_eq!(image_rel_path("./a.png"), Some("a.png"));
+        assert_eq!(image_rel_path("././a/b.png"), Some("a/b.png"));
+        assert_eq!(image_rel_path("./../x.png"), None);
+    }
+
+    #[test]
+    fn mimes() {
+        for (p, m) in [("a.png", "image/png"), ("a.jpg", "image/jpeg"), ("a.jpeg", "image/jpeg"), ("a.gif", "image/gif"), ("a.webp", "image/webp"), ("a.avif", "image/avif"), ("A.PNG", "image/png")] {
+            assert_eq!(image_mime(p), Some(m), "{p}");
+        }
+        for bad in ["a.svg", "a.exe", "a", "a.png.exe", ".png"] {
+            assert_eq!(image_mime(bad), None, "{bad}");
+        }
+    }
 }

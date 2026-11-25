@@ -26,6 +26,7 @@ import { autocompletion, closeBrackets, closeBracketsKeymap } from '@codemirror/
 import { wikiCompletion } from './completions.js';
 import { SCALES, loadSettings, saveSettings, countWords, spellcheckAttrs } from './settings.js';
 import { createInvoker, createReporter } from './ipc.js';
+import { sanitizePreviewHtml } from './preview-html.js';
 
 const T = window.__TAURI__;
 const $ = (id) => document.getElementById(id);
@@ -45,6 +46,8 @@ const reporter = createReporter(showIpcError);
 const inv = createInvoker((cmd, args) => T.core.invoke(cmd, args), reporter);
 // Fire-and-forget calls: the failure is already reported, don't leak a rejection.
 const fire = (cmd, args) => { inv(cmd, args).catch(() => {}); };
+// Optional reads (preview images) are expected to miss; don't report or toast them.
+const quietInv = (cmd, args) => Promise.resolve().then(() => T.core.invoke(cmd, args));
 // Async UI handlers: failures are reported by inv, so only swallow the rejection.
 const guard = (fn) => (...a) => Promise.resolve().then(() => fn(...a)).catch(() => {});
 $('toast').onclick = () => { clearTimeout(toastTimer); $('toast').hidden = true; };
@@ -449,11 +452,30 @@ marked.use({
 });
 let previewOn = false;
 const emptyPane = (msg) => msg ? `<div class="md"><p class="muted" style="padding:24px">${esc(msg)}</p></div>` : '';
+const imageCache = new Map();
+async function loadPreviewImage(img) {
+  const path = img.dataset.localSrc;
+  try {
+    let src = imageCache.get(path);
+    if (!src) { src = await quietInv('read_image', { path }); imageCache.set(path, src); }
+    if (img.isConnected) img.src = src;
+  } catch {
+    if (!img.isConnected) return;
+    const span = document.createElement('span');
+    span.className = 'img-blocked';
+    span.textContent = img.alt || path;
+    img.replaceWith(span);
+  }
+}
+function hydratePreviewImages() {
+  for (const img of $('preview').querySelectorAll('img[data-local-src]')) loadPreviewImage(img);
+}
 function renderPreview(doc) {
   if (!previewOn) return;
   if (!cur?.view) { $('preview').innerHTML = emptyPane('No note open'); return; }
   const text = doc ? doc.toString() : cur.view.state.doc.toString();
-  $('preview').innerHTML = '<div class="md">' + marked.parse(text) + '</div>';
+  $('preview').innerHTML = '<div class="md">' + sanitizePreviewHtml(marked.parse(text)) + '</div>';
+  hydratePreviewImages();
 }
 $('preview').onclick = (e) => {
   if (e.target.classList.contains('cm-task-box')) {
