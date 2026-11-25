@@ -209,6 +209,23 @@ fn image_mime(path: &str) -> Option<&'static str> {
     }
 }
 
+/// Type of the bytes themselves, never trusting the file extension.
+fn image_magic_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if bytes.len() >= 12 && bytes[..4] == *b"RIFF" && bytes[8..12] == *b"WEBP" {
+        Some("image/webp")
+    } else if bytes.len() >= 12 && bytes[4..8] == *b"ftyp" && (bytes[8..12] == *b"avif" || bytes[8..12] == *b"avis") {
+        Some("image/avif")
+    } else {
+        None
+    }
+}
+
 #[tauri::command]
 async fn read_image(st: State<'_, AppState>, path: String) -> R<String> {
     let rel = image_rel_path(&path).ok_or("unsupported image")?;
@@ -224,6 +241,9 @@ async fn read_image(st: State<'_, AppState>, path: String) -> R<String> {
         return Err("image too large".into());
     }
     let bytes = std::fs::read(&file).map_err(|_| "image not found".to_string())?;
+    if image_magic_mime(&bytes) != Some(mime) {
+        return Err("unsupported image".into());
+    }
     Ok(format!("data:{mime};base64,{}", B64.encode(bytes)))
 }
 
@@ -502,6 +522,65 @@ mod tests {
         }
         for bad in ["a.svg", "a.exe", "a", "a.png.exe", ".png"] {
             assert_eq!(image_mime(bad), None, "{bad}");
+        }
+    }
+
+    // What read_image enforces: the sniffed type must be the one the extension claims.
+    fn ext_matches(path: &str, bytes: &[u8]) -> bool {
+        image_mime(path).is_some() && image_mime(path) == image_magic_mime(bytes)
+    }
+
+    #[test]
+    fn magic_bytes_accept_each_type() {
+        let png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR";
+        let jpeg = b"\xFF\xD8\xFF\xE0\x00\x10JFIF\x00\x01";
+        let gif87 = b"GIF87a\x01\x00\x01\x00";
+        let gif89 = b"GIF89a\x01\x00\x01\x00";
+        let webp = b"RIFF\x24\x00\x00\x00WEBPVP8 \x18\x00\x00\x00";
+        let avif = b"\x00\x00\x00\x1cftypavif\x00\x00\x00\x00avifmif1";
+        let avis = b"\x00\x00\x00\x1cftypavis\x00\x00\x00\x00avismif1";
+        for (path, bytes, mime) in [
+            ("a.png", png.as_slice(), "image/png"),
+            ("a.jpg", jpeg.as_slice(), "image/jpeg"),
+            ("a.jpeg", jpeg.as_slice(), "image/jpeg"),
+            ("a.gif", gif87.as_slice(), "image/gif"),
+            ("a.gif", gif89.as_slice(), "image/gif"),
+            ("a.webp", webp.as_slice(), "image/webp"),
+            ("a.avif", avif.as_slice(), "image/avif"),
+            ("a.avif", avis.as_slice(), "image/avif"),
+        ] {
+            assert_eq!(image_magic_mime(bytes), Some(mime), "{path}");
+            assert!(ext_matches(path, bytes), "{path}");
+        }
+    }
+
+    #[test]
+    fn magic_bytes_reject_mismatched_extension() {
+        let png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR";
+        let jpeg = b"\xFF\xD8\xFF\xE0\x00\x10JFIF\x00\x01";
+        let webp = b"RIFF\x24\x00\x00\x00WEBPVP8 \x18\x00\x00\x00";
+        let avif = b"\x00\x00\x00\x1cftypavif\x00\x00\x00\x00avifmif1";
+        assert!(!ext_matches("a.jpg", png));
+        assert!(!ext_matches("a.png", jpeg));
+        assert!(!ext_matches("a.gif", webp));
+        assert!(!ext_matches("a.webp", avif));
+        assert!(!ext_matches("a.avif", webp));
+        assert!(!ext_matches("a.png", b""));
+    }
+
+    #[test]
+    fn magic_bytes_reject_truncated_or_garbage() {
+        for bad in [
+            b"".as_slice(),
+            b"\x89PNG",
+            b"GIF8",
+            b"RIFF\x24\x00\x00\x00WEB",
+            b"\x00\x00\x00\x1cftypavi",
+            b"\x00\x00\x00\x1cftypmif1\x00\x00\x00\x00avifmif1",
+            b"not an image",
+            b"<svg xmlns='http://www.w3.org/2000/svg'></svg>",
+        ] {
+            assert_eq!(image_magic_mime(bad), None, "{bad:?}");
         }
     }
 }
