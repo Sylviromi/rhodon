@@ -673,12 +673,40 @@ const dlg = (title, body, onMount, side) => modal(`${side ? '<div class="set-spl
   $('d-x').onclick = end;
   onMount(end);
 });
+async function showTrash() {
+  const items = await inv('list_trash');
+  const body = items.length
+    ? `<div class="set-group">${items.map((t, i) => `<div class="set-row"><span><b>${esc(t.path)}</b><small>${esc(new Date(t.deleted_at * 1000).toLocaleString())}</small></span><button data-restore="${i}">Restore</button><button data-purge="${i}">Delete</button></div>`).join('')}</div><div class="row" style="justify-content:flex-end;margin-top:12px"><button id="trash-empty">Empty trash</button></div>`
+    : '<p class="muted">Trash is empty. Deleted notes are kept here on this device.</p>';
+  dlg('Trash', body, (close) => {
+    document.querySelectorAll('[data-restore]').forEach((b) => (b.onclick = guard(async () => {
+      await inv('restore_trash', { key: items[b.dataset.restore].key });
+      await refreshFiles();
+      close();
+      showTrash();
+    })));
+    document.querySelectorAll('[data-purge]').forEach((b) => (b.onclick = guard(async () => {
+      await inv('purge_trash', { key: items[b.dataset.purge].key });
+      close();
+      showTrash();
+    })));
+    if ($('trash-empty')) $('trash-empty').onclick = guard(async () => {
+      await inv('empty_trash');
+      close();
+      showTrash();
+    });
+  });
+}
+
 $('btn-vaults').onclick = guard(async () => {
   const vs = await inv('list_vaults');
   const DB = '<svg class="ico" viewBox="0 0 24 24"><path fill="currentColor" d="M2 20h20v-4H2v4zm2-3h2v2H4v-2zM2 4v4h20V4H2zm4 3H4V5h2v2zm-4 7h20v-4H2v4zm2-3h2v2H4v-2z"/></svg>';
   const CHECK = '<svg class="vcheck" viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>';
   const PLUS = '<svg class="ico" viewBox="0 0 24 24"><path fill="currentColor" d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6z"/></svg>';
-  dlg('Vaults', `<div class="set-group">${vs.map((v, i) => `<div class="set-row pick${v.active ? ' active' : ''}${v.missing ? ' missing' : ''}" data-i="${i}" title="${esc(v.path)}">${DB}<span><b>${esc(v.name || v.path)}</b><small class="mono">${esc(v.path)}</small></span>${v.active ? CHECK : ''}</div>`).join('')}<div class="set-row pick" id="v-new">${PLUS}<span><b>New or join vault</b><small>Create an empty vault or join one with an invite</small></span></div></div>`, (close) => {
+  const BIN = '<svg class="ico" viewBox="0 0 24 24"><path fill="currentColor" d="M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>';
+  dlg('Vaults', `<div class="set-group">${vs.map((v, i) => `<div class="set-row pick${v.active ? ' active' : ''}${v.missing ? ' missing' : ''}" data-i="${i}" title="${esc(v.path)}">${DB}<span><b>${esc(v.name || v.path)}</b><small class="mono">${esc(v.path)}</small></span>${v.active ? CHECK : ''}</div>`).join('')}<div class="set-row pick" id="v-new">${PLUS}<span><b>New or join vault</b><small>Create an empty vault or join one with an invite</small></span></div></div>
+    <div class="set-sec">Notes</div>
+    <div class="set-group"><div class="set-row pick" id="v-trash">${BIN}<span><b>Trash</b><small>Deleted notes kept on this device</small></span></div></div>`, (close) => {
     document.querySelectorAll('.set-row.pick[data-i]').forEach((b) => b.onclick = async () => {
       const v = vs[b.dataset.i];
       if (v.missing) { alert('This vault folder is missing. Move it back, or open another vault.'); return; }
@@ -686,6 +714,7 @@ $('btn-vaults').onclick = guard(async () => {
       location.reload();
     });
     $('v-new').onclick = () => { document.querySelector('.set-split').classList.remove('no-themes'); $('w-name').focus(); };
+    $('v-trash').onclick = () => showTrash();
     wireVaultForm();
   }, `<h3 class="w-h">New or join vault</h3>${vaultForm()}`);
 });

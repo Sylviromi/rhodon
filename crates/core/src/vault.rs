@@ -99,6 +99,28 @@ fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
     Ok(())
 }
 
+const TRASH_LIMIT: usize = 200;
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+#[derive(Serialize, Deserialize)]
+struct TrashEntry {
+    id: String,
+    path: String,
+    text: String,
+    deleted_at: u64,
+}
+
+/// A note kept in the local trash after it was deleted.
+#[derive(Serialize)]
+pub struct Trashed {
+    pub key: String,
+    pub path: String,
+    pub deleted_at: u64,
+}
+
 fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, String>) -> Result<()> {
     for e in std::fs::read_dir(dir)? {
         let e = e?;
@@ -378,7 +400,7 @@ impl Vault {
         self.full_state(id)
     }
 
-    pub fn create_file(&mut self, path: &str) -> Result<String> {
+    fn add_file_with(&mut self, path: &str, text: &str) -> Result<String> {
         let path = if path.ends_with(".md") { path.to_string() } else { format!("{path}.md") };
         if !safe_path(&path) {
             bail!("invalid path");
@@ -388,6 +410,14 @@ impl Vault {
         }
         let id = rand_hex(8);
         self.manifest_set(&id, Some(&path))?;
+        let d = self.doc(&id);
+        set_text(&d, text);
+        self.dirty.insert(id.clone());
+        Ok(id)
+    }
+
+    pub fn create_file(&mut self, path: &str) -> Result<String> {
+        let id = self.add_file_with(path, "")?;
         self.write_disk()?;
         Ok(id)
     }
@@ -404,8 +434,102 @@ impl Vault {
     }
 
     pub fn delete_file(&mut self, id: &str) -> Result<()> {
+        self.push_trash(id);
         self.manifest_set(id, None)?;
         self.write_disk()
+    }
+
+    fn trash_dir(&self) -> PathBuf {
+        Self::rdir(&self.dir).join("trash")
+    }
+
+    fn trash_path(&self, key: &str) -> Result<PathBuf> {
+        if key.is_empty() || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+            bail!("invalid trash entry");
+        }
+        Ok(self.trash_dir().join(format!("{key}.json")))
+    }
+
+    /// Best-effort local copy of a note about to be deleted. Deleting still syncs.
+    fn push_trash(&mut self, id: &str) {
+        let Some(path) = self.entries().get(id).cloned() else { return };
+        let entry = TrashEntry { id: id.to_string(), path, text: self.text(id), deleted_at: now_secs() };
+        let dir = self.trash_dir();
+        if std::fs::create_dir_all(&dir).is_err() {
+            return;
+        }
+        let name = format!("{}-{id}.json", entry.deleted_at);
+        if let Ok(bytes) = serde_json::to_vec(&entry) {
+            if let Err(err) = write_atomic(&dir.join(&name), &bytes) {
+                eprintln!("could not save trash entry: {err:#}");
+            }
+        }
+        let mut names: Vec<String> = std::fs::read_dir(&dir).into_iter().flatten().flatten()
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|n| n.ends_with(".json"))
+            .collect();
+        if names.len() > TRASH_LIMIT {
+            names.sort();
+            for n in &names[..names.len() - TRASH_LIMIT] {
+                let _ = std::fs::remove_file(dir.join(n));
+            }
+        }
+    }
+
+    pub fn list_trash(&self) -> Vec<Trashed> {
+        let dir = self.trash_dir();
+        let mut out = Vec::new();
+        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            let Some(key) = name.strip_suffix(".json") else { continue };
+            let Ok(bytes) = std::fs::read(e.path()) else { continue };
+            let Ok(t) = serde_json::from_slice::<TrashEntry>(&bytes) else { continue };
+            out.push(Trashed { key: key.to_string(), path: t.path, deleted_at: t.deleted_at });
+        }
+        out.sort_by(|a, b| b.deleted_at.cmp(&a.deleted_at).then_with(|| b.key.cmp(&a.key)));
+        out
+    }
+
+    fn read_trash(&self, key: &str) -> Result<TrashEntry> {
+        let p = self.trash_path(key)?;
+        let bytes = std::fs::read(&p).context("trash entry not found")?;
+        Ok(serde_json::from_slice(&bytes)?)
+    }
+
+    /// Restore a trashed note as a new note: the original id carries a CRDT
+    /// tombstone, so it cannot be resurrected under the same id.
+    pub fn restore_trash(&mut self, key: &str) -> Result<String> {
+        let entry = self.read_trash(key)?;
+        let mut path = if safe_path(&entry.path) && entry.path.ends_with(".md") {
+            entry.path.clone()
+        } else {
+            format!("restored-{}.md", &entry.id[..entry.id.len().min(6)])
+        };
+        if self.entries().values().any(|p| *p == path) {
+            path = conflict_name(&path, &rand_hex(4));
+        }
+        let id = self.add_file_with(&path, &entry.text)?;
+        if let Ok(p) = self.trash_path(key) {
+            let _ = std::fs::remove_file(p);
+        }
+        self.flush()?;
+        Ok(id)
+    }
+
+    pub fn purge_trash(&mut self, key: &str) -> Result<()> {
+        std::fs::remove_file(self.trash_path(key)?)?;
+        Ok(())
+    }
+
+    pub fn empty_trash(&mut self) -> Result<usize> {
+        let dir = self.trash_dir();
+        let mut n = 0;
+        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            if std::fs::remove_file(e.path()).is_ok() {
+                n += 1;
+            }
+        }
+        Ok(n)
     }
 
     pub fn dirs(&mut self) -> std::collections::BTreeSet<String> {
@@ -464,10 +588,12 @@ impl Vault {
 
     pub fn delete_dir(&mut self, path: &str) -> Result<()> {
         let fp = format!("{path}/");
-        for (id, p) in self.entries() {
-            if p.starts_with(&fp) {
-                self.manifest_set(&id, None)?;
-            }
+        let doomed: Vec<String> = self.entries().into_iter().filter(|(_, p)| p.starts_with(&fp)).map(|(id, _)| id).collect();
+        for id in &doomed {
+            self.push_trash(id);
+        }
+        for id in doomed {
+            self.manifest_set(&id, None)?;
         }
         for d in self.dirs() {
             if d == path || d.starts_with(&fp) {
@@ -713,6 +839,44 @@ mod tests {
         let u = editor.transact().encode_diff_v1(&before);
         v.apply_ui(&id, &u).unwrap();
         assert!(v.pending().unwrap().iter().any(|p| p.doc == id));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn trash_restores_deleted_notes() {
+        let dir = std::env::temp_dir().join(format!("rhodon-trash-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut v = Vault::create(&dir, None, None).unwrap();
+        let id = v.create_file("a").unwrap();
+        v.set_text_for_test(&id, "hello");
+        v.create_dir("f").unwrap();
+        let nested = v.create_file("f/b").unwrap();
+        v.set_text_for_test(&nested, "nested");
+        v.flush().unwrap();
+
+        v.delete_file(&id).unwrap();
+        assert!(!dir.join("a.md").exists(), "note is gone from disk");
+        let trash = v.list_trash();
+        assert_eq!(trash.len(), 1);
+        assert_eq!(trash[0].path, "a.md");
+
+        let restored = v.restore_trash(&trash[0].key).unwrap();
+        assert_ne!(restored, id, "restore creates a new id");
+        assert_eq!(v.text(&restored), "hello");
+        assert_eq!(v.entries().get(&restored).map(String::as_str), Some("a.md"));
+        assert!(v.list_trash().is_empty(), "entry is consumed");
+
+        v.delete_file(&restored).unwrap();
+        let trash = v.list_trash();
+        v.create_file("a").unwrap(); // occupy the old path again
+        let again = v.restore_trash(&trash[0].key).unwrap();
+        let path = v.entries().get(&again).cloned().unwrap();
+        assert_ne!(path, "a.md", "restore next to the existing note");
+
+        v.delete_dir("f").unwrap();
+        assert!(v.list_trash().iter().any(|t| t.path == "f/b.md"), "folder deletes go to trash");
+        v.empty_trash().unwrap();
+        assert!(v.list_trash().is_empty());
         std::fs::remove_dir_all(&dir).ok();
     }
 
