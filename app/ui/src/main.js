@@ -26,6 +26,7 @@ import { autocompletion, closeBrackets, closeBracketsKeymap } from '@codemirror/
 import { wikiCompletion } from './completions.js';
 import { SCALES, loadSettings, saveSettings, countWords, spellcheckAttrs } from './settings.js';
 import { createInvoker, createReporter } from './ipc.js';
+import { copyEphemeral } from './clipboard.js';
 import { SafeAwareness, stalePresence } from './presence.js';
 import { sanitizePreviewHtml } from './preview-html.js';
 
@@ -740,8 +741,12 @@ $('btn-vaults').onclick = guard(async () => {
 $('btn-invite').onclick = guard(async () => {
   const code = await inv('invite');
   const COPY = '<svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>';
-  dlg('Invite', `<div class="set-sec">Invite code</div><div class="set-group"><div class="set-row"><span class="invite-code mono">${esc(code)}</span><button id="copy" class="icon" title="Copy" aria-label="Copy">${COPY}</button></div></div><p class="set-note">Anyone with this code can read and edit the whole vault. It contains the encryption key, so send it over a private channel.</p>`, () => {
-    $('copy').onclick = () => { navigator.clipboard.writeText(code); $('copy').title = 'Copied'; $('copy').classList.add('done'); };
+  dlg('Invite', `<div class="set-sec">Invite code</div><div class="set-group"><div class="set-row"><span class="invite-code mono">${esc(code)}</span><button id="copy" class="icon" title="Copy" aria-label="Copy">${COPY}</button></div></div><p class="set-note">Anyone with this code can read and edit the whole vault. It contains the encryption key, so send it over a private channel. The copy clears itself after 30 seconds.</p>`, () => {
+    $('copy').onclick = guard(async () => {
+      await copyEphemeral(code);
+      $('copy').title = 'Copied, clears in 30s';
+      $('copy').classList.add('done');
+    });
   });
 });
 $('btn-settings').onclick = guard(async () => {
