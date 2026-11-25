@@ -95,7 +95,14 @@ async fn start(app: &AppHandle, st: &AppState, mut vault: Vault) -> R<()> {
     }
     remember_vault(app, &path);
     *st.net.lock().unwrap() = None;
-    if let Some(old) = st.h.lock().await.replace(Handle { v, cmds, tasks }) {
+    // Swap the handle under a short lock scope, then flush the previous vault
+    // before stopping its tasks: a switch must not drop pending disk writes the
+    // way an app exit would not.
+    let old = st.h.lock().await.replace(Handle { v, cmds, tasks });
+    if let Some(old) = old {
+        if let Err(err) = old.v.lock().await.flush() {
+            eprintln!("could not flush previous vault: {err:#}");
+        }
         old.tasks.iter().for_each(|t| t.abort());
     }
     Ok(())
