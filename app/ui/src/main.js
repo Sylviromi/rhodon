@@ -586,7 +586,7 @@ async function openFile(id) {
 }
 
 // ---------- search / switcher ----------
-let sTimer, hitSel = -1;
+let sTimer, hitSel = -1, searchSeq = 0;
 const hlTerms = (text, terms) => {
   if (!terms.length) return esc(text);
   const re = new RegExp('(' + terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'gi');
@@ -599,15 +599,17 @@ const selectHit = (i) => {
   els.forEach((e, j) => e.classList.toggle('active', j === hitSel));
   els[hitSel].scrollIntoView({ block: 'nearest' });
 };
-const clearSearch = () => { $('q').value = ''; $('results').hidden = true; $('tree').hidden = false; hitSel = -1; };
+const clearSearch = () => { searchSeq++; $('q').value = ''; $('results').hidden = true; $('tree').hidden = false; hitSel = -1; };
 $('q').oninput = () => {
   clearTimeout(sTimer);
   const q = $('q').value.trim();
   if (!q) { clearSearch(); return; }
+  const seq = ++searchSeq;
   sTimer = setTimeout(async () => {
     let hits;
     try { hits = await inv('search', { q }); }
-    catch { $('tree').hidden = true; $('results').hidden = false; $('results').innerHTML = '<p class="err" style="padding:8px">Search failed. See the error above.</p>'; return; }
+    catch { if (seq === searchSeq) { $('tree').hidden = true; $('results').hidden = false; $('results').innerHTML = '<p class="err" style="padding:8px">Search failed. See the error above.</p>'; } return; }
+    if (seq !== searchSeq) return; // a newer query owns the panel now
     const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
     $('tree').hidden = true; $('results').hidden = false;
     $('results').innerHTML = hits.length
