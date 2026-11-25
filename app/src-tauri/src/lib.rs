@@ -35,7 +35,7 @@ fn vaults_file(app: &AppHandle) -> Option<PathBuf> {
 
 fn known_vaults(app: &AppHandle) -> Vec<String> {
     let s = vaults_file(app).and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
-    s.lines().filter(|l| !l.is_empty() && Path::new(l).join(".rhodon/meta.json").exists()).map(String::from).collect()
+    s.lines().filter(|l| !l.is_empty()).map(String::from).collect()
 }
 
 fn remember_vault(app: &AppHandle, path: &Path) {
@@ -124,21 +124,34 @@ struct Info {
 
 #[tauri::command]
 async fn app_state(app: AppHandle, st: State<'_, AppState>) -> R<serde_json::Value> {
+    let mut error = None;
     if st.h.lock().await.is_none() {
         if let Some(p) = last_vault_file(&app).and_then(|f| std::fs::read_to_string(f).ok()) {
-            if let Ok(v) = Vault::open(Path::new(p.trim())) {
-                start(&app, &st, v).await?;
+            let path = p.trim().to_string();
+            match Vault::open(Path::new(&path)) {
+                Ok(v) => {
+                    if let Err(err) = start(&app, &st, v).await {
+                        error = Some(json!({ "path": path, "message": err }));
+                    }
+                }
+                Err(err) => error = Some(json!({ "path": path, "message": e(err) })),
             }
         }
     }
     let info = with_vault(&st, |v, _| Ok(Info { path: v.dir.to_string_lossy().into(), id: v.meta.vault_id.clone(), server: v.meta.server.clone() })).await.ok();
-    Ok(json!({ "vault": info }))
+    Ok(json!({ "vault": info, "error": error }))
 }
 
 #[tauri::command]
 async fn list_vaults(app: AppHandle, st: State<'_, AppState>) -> R<Vec<serde_json::Value>> {
     let cur = with_vault(&st, |v, _| Ok(v.dir.to_string_lossy().to_string())).await.ok();
-    Ok(known_vaults(&app).into_iter().map(|p| json!({ "name": Path::new(&p).file_name().map(|n| n.to_string_lossy().to_string()), "active": cur.as_deref() == Some(p.as_str()), "path": p })).collect())
+    Ok(known_vaults(&app)
+        .into_iter()
+        .map(|p| {
+            let missing = !Path::new(&p).join(".rhodon/meta.json").exists();
+            json!({ "name": Path::new(&p).file_name().map(|n| n.to_string_lossy().to_string()), "active": cur.as_deref() == Some(p.as_str()), "missing": missing, "path": p })
+        })
+        .collect())
 }
 
 #[tauri::command]
