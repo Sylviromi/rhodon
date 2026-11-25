@@ -1,5 +1,5 @@
 import * as Y from 'yjs';
-import { Awareness, encodeAwarenessUpdate, applyAwarenessUpdate } from 'y-protocols/awareness';
+import { encodeAwarenessUpdate, applyAwarenessUpdate } from 'y-protocols/awareness';
 import { EditorView, keymap, drawSelection } from '@codemirror/view';
 import { EditorState, Compartment } from '@codemirror/state';
 import { markdownSupport } from './markdown-support.js';
@@ -26,6 +26,7 @@ import { autocompletion, closeBrackets, closeBracketsKeymap } from '@codemirror/
 import { wikiCompletion } from './completions.js';
 import { SCALES, loadSettings, saveSettings, countWords, spellcheckAttrs } from './settings.js';
 import { createInvoker, createReporter } from './ipc.js';
+import { SafeAwareness } from './presence.js';
 import { sanitizePreviewHtml } from './preview-html.js';
 
 const T = window.__TAURI__;
@@ -543,7 +544,7 @@ async function openFile(id) {
   unread.delete(id);
   closeCurrent();
   const ydoc = new Y.Doc();
-  const awareness = new Awareness(ydoc);
+  const awareness = new SafeAwareness(ydoc);
   awareness.setLocalStateField('user', { name: me.name, color: me.color, icon: settings.avatar, colorLight: me.color + '44' });
   const mine = { id, path: f.path, ydoc, awareness, view: null };
   cur = mine;
@@ -819,7 +820,7 @@ $('btn-settings').onclick = guard(async () => {
       if (u) a.setLocalStateField('user', { ...u, icon: settings.avatar });
       document.querySelectorAll('#s-avatar button').forEach((x) => x.classList.toggle('on', x === b));
     });
-    $('s-name').onchange = () => { me.name = $('s-name').value.trim() || me.name; $('s-name').value = me.name; localStorage.setItem('name', me.name); };
+    $('s-name').onchange = () => { me.name = $('s-name').value.trim().slice(0, 40) || me.name; $('s-name').value = me.name; localStorage.setItem('name', me.name); };
     $('s-words').onchange = () => { settings.words = $('s-words').checked; saveSettings(settings); renderCount(); };
     $('s-spell').onchange = () => {
       settings.spellcheck = $('s-spell').checked; saveSettings(settings);
@@ -859,7 +860,7 @@ async function listen() {
       const { doc, update } = e.payload;
       if (cur && cur.id === doc) { applyAwarenessUpdate(cur.awareness, fromB64(update), 'remote'); return; }
       let a = presence.get(doc);
-      if (!a) { a = new Awareness(new Y.Doc()); a.setLocalState(null); a.on('change', renderTree); a.on('update', ({ added }) => { if (added.length) cur?.awareness.setLocalState(cur.awareness.getLocalState()); }); presence.set(doc, a); }
+      if (!a) { a = new SafeAwareness(new Y.Doc()); a.setLocalState(null); a.on('change', renderTree); a.on('update', ({ added }) => { if (added.length) cur?.awareness.setLocalState(cur.awareness.getLocalState()); }); presence.set(doc, a); }
       applyAwarenessUpdate(a, fromB64(update), 'remote');
     }),
     net: onEvent('net', (e) => {
