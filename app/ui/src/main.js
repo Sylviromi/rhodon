@@ -243,9 +243,13 @@ function dragGhost(e, row) {
   const g = row.cloneNode(true);
   g.querySelector('.indent')?.remove();
   g.classList.remove('sel');
-  g.style.cssText = 'position:fixed;top:-100px;left:0;width:200px;background:var(--panel)';
+  // WebKitGTK snapshots the element in device pixels but GTK lays the drag icon
+  // out in CSS pixels, so on a HiDPI screen the ghost shows up devicePixelRatio
+  // times too large. Pre-shrink it and the hotspot to keep the icon row-sized.
+  const k = 1 / (window.devicePixelRatio || 1);
+  g.style.cssText = `position:fixed;top:-100px;left:0;width:max-content;max-width:200px;background:var(--panel);border:1px solid var(--line);box-shadow:0 4px 14px var(--shadow);transform:scale(${k});transform-origin:top left`;
   document.body.appendChild(g);
-  e.dataTransfer.setDragImage(g, 10, 14);
+  e.dataTransfer.setDragImage(g, 10 * k, 14 * k);
   setTimeout(() => g.remove());
 }
 
