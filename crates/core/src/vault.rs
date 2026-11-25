@@ -123,8 +123,15 @@ pub struct Trashed {
 }
 
 #[derive(Serialize)]
+pub struct ExportReport {
+    pub notes: usize,
+    pub folders: usize,
+}
+
+#[derive(Serialize)]
 pub struct ImportReport {
     pub imported: usize,
+    pub folders: usize,
     pub skipped: usize,
 }
 
@@ -149,6 +156,23 @@ fn collect_md(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>, skipped
             }
             out.push((p.strip_prefix(root)?.to_string_lossy().replace('\\', "/"), p));
         }
+    }
+    Ok(())
+}
+
+fn collect_dirs(root: &Path, dir: &Path, out: &mut Vec<String>) -> Result<()> {
+    for e in std::fs::read_dir(dir)? {
+        let e = e?;
+        if e.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        let ft = e.file_type()?;
+        if ft.is_symlink() || !ft.is_dir() {
+            continue;
+        }
+        let p = e.path();
+        out.push(p.strip_prefix(root)?.to_string_lossy().replace('\\', "/"));
+        collect_dirs(root, &p, out)?;
     }
     Ok(())
 }
@@ -564,15 +588,23 @@ impl Vault {
         Ok(n)
     }
 
-    /// Write every note as plain markdown into `dest`, keeping the folder layout.
-    pub fn export_markdown(&mut self, dest: &Path) -> Result<usize> {
+    /// Write every note as plain markdown into `dest`, keeping the folder layout
+    /// and creating the vault's folders, including empty ones.
+    pub fn export_markdown(&mut self, dest: &Path) -> Result<ExportReport> {
         std::fs::create_dir_all(dest).context("could not create the export folder")?;
         let root = std::fs::canonicalize(&self.dir).unwrap_or_else(|_| self.dir.clone());
         let target = std::fs::canonicalize(dest)?;
         if target.starts_with(&root) {
             bail!("choose a folder outside the vault");
         }
-        let mut n = 0;
+        let mut report = ExportReport { notes: 0, folders: 0 };
+        for dir in self.dirs() {
+            if !safe_path(&dir) {
+                continue;
+            }
+            std::fs::create_dir_all(target.join(&dir))?;
+            report.folders += 1;
+        }
         for (id, path) in self.entries() {
             if !safe_path(&path) {
                 continue;
@@ -582,19 +614,40 @@ impl Vault {
                 std::fs::create_dir_all(parent)?;
             }
             write_atomic(&full, self.text(&id).as_bytes())?;
-            n += 1;
+            report.notes += 1;
         }
-        Ok(n)
+        Ok(report)
     }
 
-    /// Add every markdown file from `src` as a note, keeping relative paths.
-    /// Existing paths are left alone and reported as skipped.
+    /// Add every markdown file and folder from `src`, keeping relative paths.
+    /// Folders are recreated even when empty; existing notes are left alone
+    /// and reported as skipped.
     pub fn import_markdown(&mut self, src: &Path) -> Result<ImportReport> {
         let root = std::fs::canonicalize(src).context("folder not found")?;
+        let vault_root = std::fs::canonicalize(&self.dir).unwrap_or_else(|_| self.dir.clone());
+        if root.starts_with(&vault_root) {
+            bail!("choose a folder outside the vault");
+        }
         let mut found = Vec::new();
-        let mut report = ImportReport { imported: 0, skipped: 0 };
+        let mut dirs = Vec::new();
+        let mut report = ImportReport { imported: 0, folders: 0, skipped: 0 };
         collect_md(&root, &root, &mut found, &mut report.skipped)?;
+        collect_dirs(&root, &root, &mut dirs)?;
+
         let mut existing: HashSet<String> = self.entries().values().cloned().collect();
+        let mut known_dirs = self.dirs();
+        for dir in dirs {
+            if !safe_path(&dir) || existing.contains(&dir) {
+                report.skipped += 1;
+                continue;
+            }
+            if known_dirs.contains(&dir) {
+                continue;
+            }
+            self.add_dir_with(&dir)?;
+            known_dirs.insert(dir);
+            report.folders += 1;
+        }
         for (rel, p) in found {
             if existing.contains(&rel) || !safe_path(&rel) {
                 report.skipped += 1;
@@ -609,7 +662,7 @@ impl Vault {
                 Err(_) => report.skipped += 1,
             }
         }
-        if report.imported > 0 {
+        if report.imported > 0 || report.folders > 0 {
             self.flush()?;
         }
         Ok(report)
@@ -636,14 +689,18 @@ impl Vault {
         self.save_doc(MANIFEST)
     }
 
-    pub fn create_dir(&mut self, path: &str) -> Result<()> {
+    fn add_dir_with(&mut self, path: &str) -> Result<()> {
         if !safe_path(path) || path.ends_with(".md") {
             bail!("invalid folder name");
         }
+        self.dirs_set(path, true)
+    }
+
+    pub fn create_dir(&mut self, path: &str) -> Result<()> {
         if self.entries().values().any(|p| p == path) {
             bail!("{path} is a note");
         }
-        self.dirs_set(path, true)?;
+        self.add_dir_with(path)?;
         self.write_disk()
     }
 
@@ -974,7 +1031,8 @@ mod tests {
         v.set_text_for_test(&id, "# one\n");
         v.flush().unwrap();
 
-        assert_eq!(v.export_markdown(&out).unwrap(), 1);
+        let exported = v.export_markdown(&out).unwrap();
+        assert_eq!(exported.notes, 1);
         assert_eq!(std::fs::read_to_string(out.join("notes/one.md")).unwrap(), "# one\n");
         assert!(v.export_markdown(&va.join("copy")).is_err(), "refuses to export into the vault");
 
@@ -993,6 +1051,46 @@ mod tests {
         assert_eq!(v.text(&two), "two");
         assert!(!entries.values().any(|p| p == ".hidden.md"));
         std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
+    fn export_and_import_keep_empty_folders() {
+        let base = std::env::temp_dir().join(format!("rhodon-folders-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (v1, v2, out) = (base.join("v1"), base.join("v2"), base.join("out"));
+        let mut a = Vault::create(&v1, None, None).unwrap();
+        a.create_dir("empty/nested").unwrap();
+        a.create_dir("notes").unwrap();
+        let id = a.create_file("notes/one").unwrap();
+        a.set_text_for_test(&id, "one");
+        a.flush().unwrap();
+
+        let report = a.export_markdown(&out).unwrap();
+        assert_eq!(report.notes, 1);
+        assert_eq!(report.folders, 2);
+        assert!(out.join("empty/nested").is_dir(), "empty folder is exported");
+        assert!(out.join("notes/one.md").is_file());
+
+        let mut b = Vault::create(&v2, None, None).unwrap();
+        let report = b.import_markdown(&out).unwrap();
+        assert_eq!(report.imported, 1);
+        assert_eq!(report.folders, 3, "empty, empty/nested and notes");
+        let dirs = b.dirs();
+        assert!(dirs.contains("empty"), "intermediate folder is recreated");
+        assert!(dirs.contains("empty/nested"), "empty folder is imported");
+        assert!(dirs.contains("notes"));
+        let entries = b.entries();
+        let one = entries.values().find(|p| *p == "notes/one.md").expect("note imported");
+        assert_eq!(v_text(&mut b, one), "one");
+
+        let again = b.import_markdown(&out).unwrap();
+        assert_eq!((again.imported, again.folders, again.skipped), (0, 0, 1), "second import is a no-op");
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    fn v_text(v: &mut Vault, path: &str) -> String {
+        let id = v.entries().into_iter().find(|(_, p)| p == path).expect("entry").0;
+        v.text(&id)
     }
 
     #[test]

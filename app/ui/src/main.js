@@ -726,13 +726,14 @@ $('btn-vaults').onclick = guard(async () => {
       if (!d) return;
       const r = await inv('import_folder', { path: d });
       await refreshFiles();
-      alert(`Imported ${r.imported} note${r.imported === 1 ? '' : 's'}${r.skipped ? `, skipped ${r.skipped}` : ''}.`);
+      const folders = r.folders ? ` and ${r.folders} folder${r.folders === 1 ? '' : 's'}` : '';
+      alert(`Imported ${r.imported} note${r.imported === 1 ? '' : 's'}${folders}${r.skipped ? `, skipped ${r.skipped}` : ''}.`);
     });
     $('v-export').onclick = guard(async () => {
       const d = await T.dialog.open({ directory: true });
       if (!d) return;
-      const n = await inv('export_vault', { path: d });
-      alert(`Exported ${n} note${n === 1 ? '' : 's'} to ${d}.`);
+      const r = await inv('export_vault', { path: d });
+      alert(`Exported ${r.notes} note${r.notes === 1 ? '' : 's'} and ${r.folders} folder${r.folders === 1 ? '' : 's'} to ${d}.`);
     });
     $('v-trash').onclick = () => showTrash();
     wireVaultForm();

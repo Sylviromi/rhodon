@@ -46,14 +46,14 @@ async fn main() -> Result<()> {
         Some("export") => {
             let dest = a.get(2).map(PathBuf::from).ok_or_else(|| anyhow::anyhow!("missing <dest>\n{USAGE}"))?;
             let mut v = open(&dir()?)?;
-            let n = v.export_markdown(&dest)?;
-            println!("exported {n} notes to {}", dest.display());
+            let report = v.export_markdown(&dest)?;
+            println!("exported {} notes and {} folders to {}", report.notes, report.folders, dest.display());
         }
         Some("import") => {
             let src = a.get(2).map(PathBuf::from).ok_or_else(|| anyhow::anyhow!("missing <src>\n{USAGE}"))?;
             let mut v = open(&dir()?)?;
             let report = v.import_markdown(&src)?;
-            println!("imported {} notes, skipped {}", report.imported, report.skipped);
+            println!("imported {} notes and {} folders, skipped {}", report.imported, report.folders, report.skipped);
             sync(&v.shared(), Mode::Once, &log).await?;
         }
         Some("compact") => sync(&open(&dir()?)?.shared(), Mode::Compact, &log).await?,

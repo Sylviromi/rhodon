@@ -455,7 +455,7 @@ async fn empty_trash(st: State<'_, AppState>) -> R<usize> {
 }
 
 #[tauri::command]
-async fn export_vault(st: State<'_, AppState>, path: String) -> R<usize> {
+async fn export_vault(st: State<'_, AppState>, path: String) -> R<rhodon_core::vault::ExportReport> {
     with_vault(&st, |v, _| v.export_markdown(Path::new(&path))).await
 }
 
