@@ -25,10 +25,29 @@ import { markdownBrackets, markdownPairing } from './pairing.js';
 import { autocompletion, closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
 import { wikiCompletion } from './completions.js';
 import { SCALES, loadSettings, saveSettings, countWords, spellcheckAttrs } from './settings.js';
+import { createInvoker, createReporter } from './ipc.js';
 
 const T = window.__TAURI__;
-const inv = (cmd, args) => T.core.invoke(cmd, args);
 const $ = (id) => document.getElementById(id);
+
+// Every IPC failure is logged and shown once per command; repeats are counted.
+// Callers still get the rejection so they can keep their local fallbacks.
+let toastTimer;
+function showIpcError({ cmd, error, message, suppressed }) {
+  console.error('[ipc]', cmd, error);
+  const el = $('toast');
+  el.textContent = suppressed ? `${message} (+${suppressed} more)` : message;
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; }, 8000);
+}
+const reporter = createReporter(showIpcError);
+const inv = createInvoker((cmd, args) => T.core.invoke(cmd, args), reporter);
+// Fire-and-forget calls: the failure is already reported, don't leak a rejection.
+const fire = (cmd, args) => { inv(cmd, args).catch(() => {}); };
+// Async UI handlers: failures are reported by inv, so only swallow the rejection.
+const guard = (fn) => (...a) => Promise.resolve().then(() => fn(...a)).catch(() => {});
+$('toast').onclick = () => { clearTimeout(toastTimer); $('toast').hidden = true; };
 const appWindow = (() => { try { return T.window?.getCurrentWindow?.() ?? null; } catch { return null; } })();
 const winCall = (name) => (...args) => {
   try {
@@ -155,8 +174,8 @@ async function wireVaultForm() {
   };
   $('tab-create').onclick = () => setMode(false);
   $('tab-join').onclick = () => setMode(true);
-  $('w-invite').oninput = async () => { const n = await inv('invite_name', { invite: $('w-invite').value.trim() }); if (n) $('w-name').value = n; };
-  $('w-browse').onclick = async () => { const d = await T.dialog.open({ directory: true }); if (d) $('w-path').value = d; };
+  $('w-invite').oninput = guard(async () => { const n = await inv('invite_name', { invite: $('w-invite').value.trim() }); if (n) $('w-name').value = n; });
+  $('w-browse').onclick = guard(async () => { const d = await T.dialog.open({ directory: true }); if (d) $('w-path').value = d; });
   $('w-go').onclick = async () => {
     $('w-err').textContent = '';
     try {
@@ -166,13 +185,19 @@ async function wireVaultForm() {
       location.reload();
     } catch (e) { $('w-err').textContent = String(e); }
   };
-  $('w-path').value = await inv('default_dir');
+  try { $('w-path').value = await inv('default_dir'); } catch { $('w-path').value = ''; }
 }
 async function showWelcome() {
   document.body.classList.add('welcome');
   $('app').hidden = true; $('welcome').hidden = false;
   $('welcome').firstElementChild.innerHTML = `<div class="set-head"><h3>Rhodon</h3></div><p class="muted w-sub">End-to-end encrypted notes. The server only ever sees ciphertext.</p>${vaultForm()}`;
   await wireVaultForm();
+}
+function showFatal(error) {
+  console.error('[boot]', error);
+  document.body.classList.add('welcome');
+  $('app').hidden = true; $('welcome').hidden = false;
+  $('welcome').firstElementChild.innerHTML = `<div class="set-head"><h3>Rhodon</h3></div><p class="err">Could not reach the app backend. Quit and reopen Rhodon.</p><p class="muted">${esc(String(error))}</p>`;
 }
 
 // ---------- file tree ----------
@@ -385,8 +410,9 @@ async function followWikilink(name) {
 }
 
 const wikiComplete = wikiCompletion({ getIndex: () => refreshIndex(), getPath: () => cur?.path });
-const [wikiPlugin, wikiClick] = wikiLinkExtensions(followWikilink);
-const [extLinkPlugin, extLinkClick] = externalLinkExtensions((url) => inv('open_url', { url }));
+const followNote = (name) => { followWikilink(name).catch(() => {}); };
+const [wikiPlugin, wikiClick] = wikiLinkExtensions(followNote);
+const [extLinkPlugin, extLinkClick] = externalLinkExtensions((url) => fire('open_url', { url }));
 const searchTag = (name) => {
   $('q').value = '#' + name;
   $('q').oninput();
@@ -443,8 +469,8 @@ $('preview').onclick = (e) => {
   const a = e.target.closest('a'); if (!a) return;
   e.preventDefault();
   if (a.dataset.tag) { searchTag(a.dataset.tag); }
-  else if (a.dataset.wiki) { followWikilink(a.dataset.wiki); }
-  else if (/^(https?:|mailto:)/.test(a.getAttribute('href') || '')) inv('open_url', { url: a.getAttribute('href') });
+  else if (a.dataset.wiki) { followNote(a.dataset.wiki); }
+  else if (/^(https?:|mailto:)/.test(a.getAttribute('href') || '')) fire('open_url', { url: a.getAttribute('href') });
 };
 function setPreview(on) {
   previewOn = on;
@@ -481,14 +507,19 @@ async function openFile(id) {
   const mine = { id, path: f.path, ydoc, awareness, view: null };
   cur = mine;
   $('title').textContent = f.path; renderTree();
-  ydoc.on('update', (u, origin) => { if (origin !== 'remote') inv('doc_update', { id, update: toB64(u) }); });
+  ydoc.on('update', (u, origin) => { if (origin !== 'remote') fire('doc_update', { id, update: toB64(u) }); });
   awareness.on('update', ({ added, updated, removed }, origin) => {
     if (origin === 'remote') { if (added.length) awareness.setLocalState(awareness.getLocalState()); return; }
-    inv('aware_update', { doc: id, update: toB64(encodeAwarenessUpdate(awareness, added.concat(updated, removed))) });
+    fire('aware_update', { doc: id, update: toB64(encodeAwarenessUpdate(awareness, added.concat(updated, removed))) });
   });
   awareness.on('change', renderTree);
   awareness.setLocalState(awareness.getLocalState());
-  const state = await inv('open_doc', { id });
+  let state;
+  try { state = await inv('open_doc', { id }); }
+  catch {
+    if (cur === mine) closeCurrent('This note could not be opened.');
+    return;
+  }
   if (cur !== mine) return;
   Y.applyUpdate(ydoc, fromB64(state), 'remote');
   const ytext = ydoc.getText('t');
@@ -534,7 +565,9 @@ $('q').oninput = () => {
   const q = $('q').value.trim();
   if (!q) { clearSearch(); return; }
   sTimer = setTimeout(async () => {
-    const hits = await inv('search', { q });
+    let hits;
+    try { hits = await inv('search', { q }); }
+    catch { $('tree').hidden = true; $('results').hidden = false; $('results').innerHTML = '<p class="err" style="padding:8px">Search failed. See the error above.</p>'; return; }
     const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
     $('tree').hidden = true; $('results').hidden = false;
     $('results').innerHTML = hits.length
@@ -572,7 +605,7 @@ function switcher() {
       if (e.key === 'ArrowDown') { sel = Math.min(sel + 1, list.length - 1); draw(); e.preventDefault(); }
       else if (e.key === 'ArrowUp') { sel = Math.max(sel - 1, 0); draw(); e.preventDefault(); }
       else if (e.key === 'Escape') close();
-      else if (e.key === 'Enter') { const q = $('sw').value.trim(); close(); if (list[sel]) openFile(list[sel].id); else if (q) inv('create_file', { path: q }).then((id) => refreshFiles().then(() => openFile(id))); }
+      else if (e.key === 'Enter') { const q = $('sw').value.trim(); close(); if (list[sel]) openFile(list[sel].id); else if (q) inv('create_file', { path: q }).then((id) => refreshFiles().then(() => openFile(id))).catch(() => {}); }
     };
   });
 }
@@ -597,7 +630,7 @@ const dlg = (title, body, onMount, side) => modal(`${side ? '<div class="set-spl
   $('d-x').onclick = end;
   onMount(end);
 });
-$('btn-vaults').onclick = async () => {
+$('btn-vaults').onclick = guard(async () => {
   const vs = await inv('list_vaults');
   const DB = '<svg class="ico" viewBox="0 0 24 24"><path fill="currentColor" d="M2 20h20v-4H2v4zm2-3h2v2H4v-2zM2 4v4h20V4H2zm4 3H4V5h2v2zm-4 7h20v-4H2v4zm2-3h2v2H4v-2z"/></svg>';
   const CHECK = '<svg class="vcheck" viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>';
@@ -611,15 +644,15 @@ $('btn-vaults').onclick = async () => {
     $('v-new').onclick = () => { document.querySelector('.set-split').classList.remove('no-themes'); $('w-name').focus(); };
     wireVaultForm();
   }, `<h3 class="w-h">New or join vault</h3>${vaultForm()}`);
-};
-$('btn-invite').onclick = async () => {
+});
+$('btn-invite').onclick = guard(async () => {
   const code = await inv('invite');
   const COPY = '<svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>';
   dlg('Invite', `<div class="set-sec">Invite code</div><div class="set-group"><div class="set-row"><span class="invite-code mono">${esc(code)}</span><button id="copy" class="icon" title="Copy" aria-label="Copy">${COPY}</button></div></div><p class="set-note">Anyone with this code can read and edit the whole vault. It contains the encryption key, so send it over a private channel.</p>`, () => {
     $('copy').onclick = () => { navigator.clipboard.writeText(code); $('copy').title = 'Copied'; $('copy').classList.add('done'); };
   });
-};
-$('btn-settings').onclick = async () => {
+});
+$('btn-settings').onclick = guard(async () => {
   const info = await inv('app_state');
   const toggle = (id, title, desc, on) => `<label class="set-row"><span><b>${title}</b><small>${desc}</small></span><input type="checkbox" class="switch" id="${id}" ${on ? 'checked' : ''}></label>`;
   const MOON = '<svg viewBox="0 0 24 24" width="13" height="13"><path fill="currentColor" d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.389 5.389 0 0 1-4.4 2.26 5.403 5.403 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1z"/></svg>';
@@ -705,7 +738,7 @@ $('btn-settings').onclick = async () => {
       cur?.view?.dispatch({ effects: spellCompartment.reconfigure(EditorView.contentAttributes.of(spellcheckAttrs(settings.spellcheck))) });
     };
   });
-};
+});
 
 // ---------- status + events ----------
 const NET_ICON = {
@@ -722,27 +755,35 @@ function renderNet() {
 }
 
 let listening = false;
+// Event payloads come from the backend, so a malformed one must not kill the listener.
+const onEvent = (name, fn) => (e) => { try { fn(e); } catch (error) { reporter.report('event ' + name, error); } };
 async function listen() {
   if (listening) return; listening = true;
   setInterval(() => cur?.awareness.setLocalState(cur.awareness.getLocalState()), 5000);
-  await T.event.listen('doc-update', (e) => {
-    const { id, update } = e.payload;
-    if (id === 'manifest') refreshFiles();
-    else if (cur && cur.id === id) Y.applyUpdate(cur.ydoc, fromB64(update), 'remote');
-    else { unread.add(id); renderTree(); }
-  });
-  await T.event.listen('aware', (e) => {
-    const { doc, update } = e.payload;
-    if (cur && cur.id === doc) { applyAwarenessUpdate(cur.awareness, fromB64(update), 'remote'); return; }
-    let a = presence.get(doc);
-    if (!a) { a = new Awareness(new Y.Doc()); a.setLocalState(null); a.on('change', renderTree); a.on('update', ({ added }) => { if (added.length) cur?.awareness.setLocalState(cur.awareness.getLocalState()); }); presence.set(doc, a); }
-    applyAwarenessUpdate(a, fromB64(update), 'remote');
-  });
-  await T.event.listen('net', (e) => {
-    netState = { online: e.payload.state === 'online', msg: e.payload.msg || '' };
-    renderNet();
-    if (netState.online && cur) cur.awareness.setLocalState(cur.awareness.getLocalState());
-  });
+  const handlers = {
+    'doc-update': onEvent('doc-update', (e) => {
+      const { id, update } = e.payload;
+      if (id === 'manifest') refreshFiles().catch(() => {});
+      else if (cur && cur.id === id) Y.applyUpdate(cur.ydoc, fromB64(update), 'remote');
+      else { unread.add(id); renderTree(); }
+    }),
+    aware: onEvent('aware', (e) => {
+      const { doc, update } = e.payload;
+      if (cur && cur.id === doc) { applyAwarenessUpdate(cur.awareness, fromB64(update), 'remote'); return; }
+      let a = presence.get(doc);
+      if (!a) { a = new Awareness(new Y.Doc()); a.setLocalState(null); a.on('change', renderTree); a.on('update', ({ added }) => { if (added.length) cur?.awareness.setLocalState(cur.awareness.getLocalState()); }); presence.set(doc, a); }
+      applyAwarenessUpdate(a, fromB64(update), 'remote');
+    }),
+    net: onEvent('net', (e) => {
+      netState = { online: e.payload.state === 'online', msg: e.payload.msg || '' };
+      renderNet();
+      if (netState.online && cur) cur.awareness.setLocalState(cur.awareness.getLocalState());
+    }),
+  };
+  for (const [name, fn] of Object.entries(handlers)) {
+    try { await T.event.listen(name, fn); }
+    catch (error) { reporter.report('listen ' + name, error); }
+  }
 }
 
 async function showApp() {
@@ -751,15 +792,19 @@ async function showApp() {
   const info = await inv('app_state');
   if (!info.vault.server) { netState = { online: false, msg: 'local only' }; renderNet(); }
   await listen();
-  await refreshFiles();
-  const net = await inv('net_state');
-  if (net) { netState = { online: net.state === 'online', msg: net.msg || '' }; renderNet(); }
+  try { await refreshFiles(); } catch { /* reported by inv; the tree stays empty */ }
+  try {
+    const net = await inv('net_state');
+    if (net) { netState = { online: net.state === 'online', msg: net.msg || '' }; renderNet(); }
+  } catch { /* reported by inv; keep the current indicator */ }
   renderNet();
 }
 
 (async () => {
-  const st = await inv('app_state');
-  if (st.vault) showApp(); else showWelcome();
+  try {
+    const st = await inv('app_state');
+    if (st.vault) await showApp(); else await showWelcome();
+  } catch (error) { showFatal(error); }
 })();
 
 window.__rhodon = { openFile, inv, get cur() { return cur; }, get files() { return files; } };

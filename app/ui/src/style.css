@@ -228,3 +228,4 @@ button.icon.done { color:var(--ok); }
 #tip { position:fixed; z-index:50; pointer-events:none; font:11px system-ui; padding:2px 7px; border-radius:6px; white-space:nowrap; }
 #tip::after { content:""; position:absolute; left:6px; top:100%; width:8px; height:5px; background:inherit; clip-path:polygon(0 0,100% 0,50% 100%); }
 #tip[hidden] { display:none; }
+#toast { position:fixed; left:50%; bottom:18px; transform:translateX(-50%); max-width:min(560px, calc(100vw - 32px)); background:var(--panel); color:var(--fg); border:1px solid var(--err); border-left:3px solid var(--err); border-radius:8px; padding:9px 14px; font-size:12.5px; line-height:1.45; box-shadow:0 6px 24px var(--shadow); cursor:pointer; z-index:12; animation:fade-in .15s ease-out; }
