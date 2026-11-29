@@ -99,9 +99,10 @@ const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>'
 
 const me = {
   name: localStorage.getItem('name') || 'user-' + Math.random().toString(36).slice(2, 6),
-  color: '#' + [0, 1, 2].map(() => (90 + Math.floor(Math.random() * 130)).toString(16)).join(''),
+  color: localStorage.getItem('color') || '#' + [0, 1, 2].map(() => (90 + Math.floor(Math.random() * 130)).toString(16)).join(''),
 };
 localStorage.setItem('name', me.name);
+localStorage.setItem('color', me.color);
 
 let files = [];
 let cur = null;
