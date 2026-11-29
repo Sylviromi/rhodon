@@ -32,6 +32,9 @@ body:not(.loose) #titlebar #title:hover { color:var(--fg); cursor:pointer; }
 #btn-preview { margin-left:2px; }
 #btn-update { display:inline-flex; align-items:center; gap:5px; font-size:12px; padding:2px 8px 2px 6px; border-radius:999px; background:var(--hover); color:var(--accent); white-space:nowrap; }
 #btn-update[hidden] { display:none; }
+#titlebar #btn-links { display:inline-flex; align-items:center; gap:5px; font-size:12px; padding:2px 8px 2px 6px; border-radius:999px; background:var(--hover); color:var(--muted); white-space:nowrap; }
+#titlebar #btn-links:hover { color:var(--fg); }
+#titlebar #btn-links[hidden] { display:none; }
 .update-list { margin:0; padding:10px 14px 10px 30px; max-height:220px; overflow:auto; font-size:13px; }
 #wincontrols { display:flex; align-self:stretch; }
 #wincontrols .winbtn { width:40px; height:auto; padding:0; border-radius:0; background:transparent; color:var(--muted); display:flex; align-items:center; justify-content:center; }

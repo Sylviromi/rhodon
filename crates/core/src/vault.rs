@@ -745,6 +745,31 @@ impl Vault {
 
     /// Notes whose text or path contain every whitespace-separated term, best first:
     /// (id, path, up to 3 matching lines as (1-based line, snippet), total matching lines).
+    /// Notes whose [[links]] point at `target` (a vault path), with up to three linking lines each.
+    /// Links resolve like the app follows them: by file name or full path, ignoring case, #section and |alias.
+    /// shortcut: links inside code blocks count too; skip fenced code if that ever shows false hits.
+    pub fn backlinks(&mut self, target: &str) -> Vec<(String, String, Vec<(usize, String)>)> {
+        let full = target.to_lowercase();
+        let base = full.rsplit('/').next().unwrap_or(&full).trim_end_matches(".md").to_string();
+        let links_here = |line: &str| {
+            line.split("[[").skip(1).filter_map(|rest| rest.split_once("]]")).any(|(inner, _)| {
+                let note = inner.split('|').next().unwrap_or("").split('#').next().unwrap_or("").trim().to_lowercase();
+                !note.is_empty() && (note == base || format!("{note}.md") == full)
+            })
+        };
+        let mut out = vec![];
+        for (id, path) in self.entries() {
+            if path.to_lowercase() == full {
+                continue;
+            }
+            let lines: Vec<(usize, String)> = self.text(&id).lines().enumerate().filter(|(_, l)| links_here(l)).map(|(i, l)| (i + 1, l.trim().chars().take(160).collect())).take(3).collect();
+            if !lines.is_empty() {
+                out.push((id, path, lines));
+            }
+        }
+        out
+    }
+
     pub fn search(&mut self, q: &str) -> Vec<(String, String, Vec<(usize, String)>, usize)> {
         let terms: Vec<String> = q.to_lowercase().split_whitespace().map(String::from).collect();
         if terms.is_empty() {
@@ -979,6 +1004,23 @@ mod tests {
         let u = editor.transact().encode_diff_v1(&before);
         v.apply_ui(&id, &u).unwrap();
         assert!(v.pending().unwrap().iter().any(|p| p.doc == id));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn backlinks_follow_names_paths_sections_and_aliases() {
+        let dir = std::env::temp_dir().join(format!("rhodon-backlinks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut v = Vault::create(&dir, None, None).unwrap();
+        let target = v.create_file("garden/Plan").unwrap();
+        v.set_text_for_test(&target, "links to [[plan]] itself");
+        for (name, text) in [("a", "see [[Plan]]"), ("b", "x\n[[garden/plan#Beds|the beds]] here"), ("c", "[[planet]] and [[other]]"), ("d", "no links")] {
+            let id = v.create_file(name).unwrap();
+            v.set_text_for_test(&id, text);
+        }
+        let mut hits: Vec<(String, Vec<(usize, String)>)> = v.backlinks("garden/Plan.md").into_iter().map(|(_, p, l)| (p, l)).collect();
+        hits.sort();
+        assert_eq!(hits, vec![("a.md".into(), vec![(1, "see [[Plan]]".into())]), ("b.md".into(), vec![(2, "[[garden/plan#Beds|the beds]] here".into())])]);
         std::fs::remove_dir_all(&dir).ok();
     }
 

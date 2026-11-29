@@ -430,6 +430,7 @@ async function refreshFiles() {
   }
   renderTree();
   refreshIndex(true);
+  refreshBacklinks();
 }
 
 // a new note lands next to the open one, named Untitled until renamed from the title bar
@@ -642,6 +643,7 @@ function closeCurrent(msg) {
   $('editor').innerHTML = editorShown() ? emptyState(msg) : '';
   $('preview').innerHTML = previewOn && !split ? emptyPane(msg || 'No note open') : '';
   $('title').textContent = 'No note open';
+  $('btn-links').hidden = true;
   renderCount();
   renderTree();
 }
@@ -751,6 +753,21 @@ async function openFile(id) {
   if (editorShown()) mine.view.focus();
   renderTree();
   renderCount(mine.view.state.doc);
+  refreshBacklinks();
+}
+
+// ---------- backlinks ----------
+// a title-bar pill counts the notes that link to the open one; it lists them with the linking lines
+let linksTimer;
+async function refreshBacklinks() {
+  const path = cur?.id && cur.path;
+  const items = path ? await quietInv('backlinks', { path }).catch(() => []) : [];
+  if ((cur?.id && cur.path) !== path) return;
+  $('btn-links').hidden = !items.length;
+  $('btn-links').lastElementChild.textContent = items.length;
+  $('btn-links').onclick = () => dlg('Linked from', `<div class="set-group">${items.map((h) => `<div class="set-row pick" data-id="${esc(h.id)}">${ICON.note}<span><b>${esc(baseName(h.path))}</b>${h.lines.map((l) => `<small>${esc(l.t)}</small>`).join('')}</span></div>`).join('')}</div>`, (close) => {
+    document.querySelectorAll('#modal [data-id]').forEach((el) => { el.onclick = () => { close(); openFile(el.dataset.id); }; });
+  });
 }
 
 // ---------- search / switcher ----------
@@ -1068,7 +1085,7 @@ async function listen() {
       const { id, update } = e.payload;
       if (id === 'manifest') refreshFiles().catch(() => {});
       else if (cur && cur.id === id) Y.applyUpdate(cur.ydoc, fromB64(update), 'remote');
-      else { unread.add(id); renderTree(); }
+      else { unread.add(id); renderTree(); clearTimeout(linksTimer); linksTimer = setTimeout(refreshBacklinks, 1000); }
     }),
     aware: onEvent('aware', (e) => {
       const { doc, update } = e.payload;

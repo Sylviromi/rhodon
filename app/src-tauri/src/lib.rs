@@ -684,6 +684,11 @@ async fn search(st: State<'_, AppState>, q: String) -> R<Vec<serde_json::Value>>
 }
 
 #[tauri::command]
+async fn backlinks(st: State<'_, AppState>, path: String) -> R<Vec<serde_json::Value>> {
+    with_vault(&st, |v, _| Ok(v.backlinks(&path).into_iter().map(|(id, path, lines)| json!({ "id": id, "path": path, "lines": lines.into_iter().map(|(n, t)| json!({ "n": n, "t": t })).collect::<Vec<_>>() })).collect())).await
+}
+
+#[tauri::command]
 async fn invite(st: State<'_, AppState>) -> R<String> {
     with_vault(&st, |v, _| v.invite()).await
 }
@@ -762,7 +767,7 @@ pub fn run() {
     .plugin(tauri_plugin_opener::init())
     .manage(AppState::default())
     .invoke_handler(tauri::generate_handler![
-        app_state, net_state, default_dir, invite_name, open_url, note_index, list_vaults, switch_vault, create_vault, join_vault, list_files, open_doc, doc_update, aware_update, create_file, rename_file, delete_file, create_dir, rename_dir, delete_dir, list_dirs, list_trash, restore_trash, purge_trash, empty_trash, export_vault, import_folder, search, invite, read_image, read_loose, write_loose, take_intent, open_uri, set_bars, update_check, install_command, update_now, debug_log
+        app_state, net_state, default_dir, invite_name, open_url, note_index, list_vaults, switch_vault, create_vault, join_vault, list_files, open_doc, doc_update, aware_update, create_file, rename_file, delete_file, create_dir, rename_dir, delete_dir, list_dirs, list_trash, restore_trash, purge_trash, empty_trash, export_vault, import_folder, search, backlinks, invite, read_image, read_loose, write_loose, take_intent, open_uri, set_bars, update_check, install_command, update_now, debug_log
     ])
     .build(tauri::generate_context!())
     .expect("error building app")
