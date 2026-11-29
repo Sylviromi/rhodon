@@ -954,6 +954,8 @@ $('btn-settings').onclick = guard(async () => {
     <div class="set-group">${toggle('s-words', 'Word count', 'Show the number of words in the title bar', settings.words)}${toggle('s-spell', 'Spell check', 'Underline misspelled words while typing', settings.spellcheck)}</div>
     <div class="set-sec">Privacy</div>
     <div class="set-group">${toggle('s-lock', 'App lock', 'Ask for a PIN when Rhodon opens or comes back after a minute away', lk.enabled)}<div class="set-row" id="s-pin-row"${lk.enabled ? '' : ' hidden'}><span><b>PIN</b><small>Choose a new PIN</small></span><button id="s-pin">Change</button></div>${lk.canBiometric ? `<div id="s-bio-row"${lk.enabled ? '' : ' hidden'}>${toggle('s-bio', 'Fingerprint', 'Unlock with your fingerprint instead of the PIN', lk.biometric)}</div>` : ''}</div>
+    <div class="set-sec">Updates</div>
+    <div class="set-group"><div class="set-row"><span><b>Version</b><small id="s-upd">Checking for updates...</small></span><button id="s-upd-go" disabled>Check</button></div></div>
     <div class="set-sec">Vault</div>
     <div class="set-group"><div class="set-row desktop-only"><span><b>Location</b><small class="mono">${esc(info.vault?.path || '')}</small></span></div><div class="set-row"><span><b>Id</b><small class="mono">${esc(info.vault?.id || '')}</small></span></div></div>
   </div><div class="set-right">
@@ -994,6 +996,19 @@ $('btn-settings').onclick = guard(async () => {
     }
     document.addEventListener('keydown', onKey, true);
     $('s-x').onclick = end;
+    const checkNow = async () => {
+      $('s-upd-go').disabled = true; $('s-upd-go').textContent = 'Check'; $('s-upd-go').onclick = checkNow;
+      $('s-upd').textContent = 'Checking for updates...';
+      try {
+        const r = await T.core.invoke('update_check');
+        const at = r.commit ? ` (${r.commit.slice(0, 7)})` : '';
+        $('s-upd').textContent = r.news.length ? `${r.news.length} new ${r.news.length === 1 ? 'change' : 'changes'} available${at}` : `Up to date${at}`;
+        if (r.news.length) { const cmd = await inv('install_command'); $('s-upd-go').textContent = 'Update'; $('s-upd-go').onclick = () => showUpdate(r.news, cmd); }
+        $('btn-update').hidden = !r.news.length;
+      } catch (e) { $('s-upd').textContent = String(e); }
+      $('s-upd-go').disabled = false;
+    };
+    checkNow();
     $('tp-done').onclick = () => document.querySelector('.set-split').classList.add('no-themes');
     $('s-cur').onclick = () => { const h = document.querySelector('.set-split').classList.toggle('no-themes'); if (!h) $('tp-q').focus(); };
     $('tp-q').oninput = () => { query = $('tp-q').value.trim(); draw(); };
@@ -1069,12 +1084,15 @@ document.addEventListener('visibilitychange', () => {
 // ---------- updates ----------
 const UPDATE_HINT = mobile ? 'Downloads the new version and opens the Android installer.' : 'Pulls from GitHub, rebuilds and restarts Rhodon. Takes a few minutes.';
 async function checkUpdate() {
-  // raw invoke: being offline is not an error worth reporting
-  const news = await T.core.invoke('update_check').catch(() => []);
-  $('btn-update').hidden = !news.length;
-  if (!news.length) return;
+  // raw invoke: being offline is not an error worth reporting here; Settings shows it
+  const r = await T.core.invoke('update_check').catch(() => null);
+  $('btn-update').hidden = !r?.news.length;
+  if (!r?.news.length) return;
   const cmd = await inv('install_command');
-  $('btn-update').onclick = () => dlg('Update available', `<div class="set-sec">${news.length} new ${news.length === 1 ? 'change' : 'changes'}${mobile ? '' : ' on GitHub'}</div><div class="set-group"><ul class="update-list">${news.map((n) => `<li>${esc(n)}</li>`).join('')}</ul></div><div class="set-group" style="margin-top:12px"><div class="set-row"><span><b>Update now</b><small id="u-msg">${UPDATE_HINT}</small></span><button id="u-go">Update</button></div></div><div id="u-err" hidden><div class="set-sec">Update failed</div><div class="set-group"><div class="set-row"><span class="invite-code mono" id="u-log" style="white-space:pre-wrap"></span></div></div>${mobile ? '' : `<p class="set-note">You can also close Rhodon and run <span class="mono">${esc(cmd)}</span></p>`}</div>`, () => {
+  $('btn-update').onclick = () => showUpdate(r.news, cmd);
+}
+function showUpdate(news, cmd) {
+  dlg('Update available', `<div class="set-sec">${news.length} new ${news.length === 1 ? 'change' : 'changes'}${mobile ? '' : ' on GitHub'}</div><div class="set-group"><ul class="update-list">${news.map((n) => `<li>${esc(n)}</li>`).join('')}</ul></div><div class="set-group" style="margin-top:12px"><div class="set-row"><span><b>Update now</b><small id="u-msg">${UPDATE_HINT}</small></span><button id="u-go">Update</button></div></div><div id="u-err" hidden><div class="set-sec">Update failed</div><div class="set-group"><div class="set-row"><span class="invite-code mono" id="u-log" style="white-space:pre-wrap"></span></div></div>${mobile ? '' : `<p class="set-note">You can also close Rhodon and run <span class="mono">${esc(cmd)}</span></p>`}</div>`, () => {
     $('u-go').onclick = async () => {
       $('u-go').disabled = true; $('u-go').textContent = 'Updating...';
       $('u-msg').textContent = mobile ? 'Downloading...' : 'Pulling and building. Rhodon restarts when it is done.';

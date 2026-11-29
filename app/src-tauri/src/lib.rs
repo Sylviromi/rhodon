@@ -485,11 +485,12 @@ fn missing_commits() -> R<Vec<String>> {
 
 // dev builds report updates on the terminal instead (see setup), where agents can see them
 #[tauri::command]
-async fn update_check() -> R<Vec<String>> {
+async fn update_check() -> R<serde_json::Value> {
     if cfg!(debug_assertions) {
-        return Ok(vec![]);
+        return Err("Dev build: updates are reported in the terminal".into());
     }
-    tauri::async_runtime::spawn_blocking(missing_commits).await.map_err(e)?
+    let news = tauri::async_runtime::spawn_blocking(missing_commits).await.map_err(e)??;
+    Ok(json!({ "commit": env!("RHODON_COMMIT"), "news": news }))
 }
 
 #[tauri::command]
