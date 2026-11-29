@@ -292,3 +292,6 @@ body.mobile .tp-bar input { order:3; flex-basis:100%; }
 /* the long-press menu is a sheet too */
 body.mobile #ctx { left:0 !important; right:0; top:auto !important; bottom:0; z-index:31; border-radius:12px 12px 0 0; border-width:1px 0 0; padding:8px 8px 16px; box-shadow:0 0 0 100vmax var(--scrim); }
 body.mobile .ctx-item { padding:14px 16px; font-size:15px; }
+#fmtbar { display:flex; flex:none; gap:2px; padding:4px 6px; border-top:1px solid var(--line); background:var(--panel); overflow-x:auto; }
+#fmtbar[hidden] { display:none; }
+#fmtbar button { flex:1 0 40px; height:40px; justify-content:center; align-items:center; }

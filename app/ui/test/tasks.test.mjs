@@ -280,3 +280,12 @@ const press = (view, key, mods = {}) => {
 }
 
 console.log('task list tests passed');
+
+{
+  // an empty line becomes a task with the cursor after the box, ready to type
+  let state = EditorState.create({ doc: 'a\n', selection: { anchor: 2 } });
+  toggleTaskLine({ state, dispatch: (tr) => { state = tr.state; } });
+  assert.equal(state.doc.toString(), 'a\n- [ ] ');
+  assert.equal(state.selection.main.head, 8);
+  console.log('toggle task cursor test passed');
+}

@@ -5,9 +5,10 @@ import { EditorState, Compartment } from '@codemirror/state';
 import { markdownSupport } from './markdown-support.js';
 import { syntaxHighlighting, HighlightStyle } from '@codemirror/language';
 import { tags as t } from '@lezer/highlight';
-import { defaultKeymap, indentWithTab, history, historyKeymap } from '@codemirror/commands';
+import { defaultKeymap, indentWithTab, history, historyKeymap, undo, redo } from '@codemirror/commands';
 import { yCollab, yUndoManagerKeymap } from 'y-codemirror.next';
-import { taskPlugin, taskKeymap, taskInfo } from './tasks.js';
+import { taskPlugin, taskKeymap, taskInfo, toggleTaskLine } from './tasks.js';
+import { wrap as wrapWith, cycleHeading, toggleBullet } from './format.js';
 import { inCodeAt } from './markdown-syntax.js';
 import { wikiLinkExtensions, parseWikiLink } from './wikilinks.js';
 import { headingPosition } from './headings.js';
@@ -620,6 +621,21 @@ const editorExtensions = (undoKeys, vaultExts, onChange) => [
   spellCompartment.of(EditorView.contentAttributes.of(spellcheckAttrs(settings.spellcheck))),
   EditorView.updateListener.of((u) => { if (u.docChanged) { renderCount(u.state.doc); renderPreview(u.state.doc); onChange?.(); } }),
 ];
+
+// phone formatting bar: shown above the keyboard while the editor has focus
+const yRun = (key) => yUndoManagerKeymap.find((k) => k.key === key).run;
+const FORMAT = {
+  task: toggleTaskLine, heading: cycleHeading, bold: wrapWith('**'), italic: wrapWith('_'), bullet: toggleBullet, link: wrapWith('[[', ']]'),
+  // vault notes undo through Yjs, loose files through CodeMirror's history
+  undo: (v) => (cur?.id ? yRun('Mod-z') : undo)(v), redo: (v) => (cur?.id ? yRun('Mod-y') : redo)(v),
+};
+if (mobile) {
+  $('editor').addEventListener('focusin', () => { $('fmtbar').hidden = false; });
+  $('editor').addEventListener('focusout', () => { $('fmtbar').hidden = true; });
+  // keep the editor focused (and the keyboard up) while tapping the bar
+  $('fmtbar').addEventListener('pointerdown', (e) => e.preventDefault());
+  $('fmtbar').onclick = (e) => { const b = e.target.closest('[data-cmd]'); if (b && cur?.view) FORMAT[b.dataset.cmd](cur.view); };
+}
 
 // a .md file outside any vault, opened from the file manager: plain local file, no sync
 async function showLoose(path) {

@@ -128,7 +128,10 @@ export function toggleTaskLine({ state, dispatch }) {
     const at = line.from + (q ? q[0].length : /^[ \t]*/.exec(line.text)[0].length);
     changes = { from: at, to: at, insert: '- [ ] ' };
   }
-  dispatch(state.update({ changes, scrollIntoView: true, userEvent: 'input' }));
+  // a cursor sitting where the marker goes would otherwise stay in front of it
+  const head = state.selection.main.head;
+  const selection = head === changes.from ? { anchor: head + changes.insert.length } : undefined;
+  dispatch(state.update({ changes, selection, scrollIntoView: true, userEvent: 'input' }));
   return true;
 }
 
