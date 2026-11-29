@@ -187,8 +187,8 @@ function modal(html, onMount) {
   onMount?.(close);
   return close;
 }
-const askText = (title, value = '', sel = [value.length, value.length]) => new Promise((res) => {
-  modal(`<h3>${esc(title)}</h3><input id="ask" value="${esc(value)}"><div class="row" style="margin-top:12px;justify-content:flex-end"><button id="ask-no">Cancel</button><button id="ask-ok" class="primary">OK</button></div>`, (close) => {
+const askText = (title, value = '', sel = [value.length, value.length], attrs = '') => new Promise((res) => {
+  modal(`<h3>${esc(title)}</h3><input id="ask" value="${esc(value)}" ${attrs}><div class="row" style="margin-top:12px;justify-content:flex-end"><button id="ask-no">Cancel</button><button id="ask-ok" class="primary">OK</button></div>`, (close) => {
     const i = $('ask'); i.focus(); i.setSelectionRange(...sel);
     const done = (v) => { close(); res(v); };
     $('ask-ok').onclick = () => done(i.value.trim() || null);
@@ -931,6 +931,7 @@ $('btn-invite').onclick = guard(async () => {
 });
 $('btn-settings').onclick = guard(async () => {
   const info = await inv('app_state');
+  const lk = await inv('lock_state');
   const toggle = (id, title, desc, on) => `<label class="set-row"><span><b>${title}</b><small>${desc}</small></span><input type="checkbox" class="switch" id="${id}" ${on ? 'checked' : ''}></label>`;
   const MOON = '<svg viewBox="0 0 24 24" width="13" height="13"><path fill="currentColor" d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.389 5.389 0 0 1-4.4 2.26 5.403 5.403 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1z"/></svg>';
   const SUN = '<svg viewBox="0 0 24 24" width="13" height="13"><circle cx="12" cy="12" r="5" fill="currentColor"/><path stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 1.5v2.5M12 20v2.5M1.5 12H4M20 12h2.5M4.6 4.6l1.8 1.8M17.6 17.6l1.8 1.8M4.6 19.4l1.8-1.8M17.6 6.4l1.8-1.8"/></svg>';
@@ -951,6 +952,8 @@ $('btn-settings').onclick = guard(async () => {
     <div class="set-group"><div class="set-row"><span><b>Theme</b><small>Click to show or hide the list</small></span><div id="s-cur"></div></div><div class="set-row"><span><b>Interface size</b><small>Scales the whole app</small></span><div class="seg" id="s-scale">${Object.keys(SCALES).map((k) => `<button data-k="${k}" class="${k === settings.scale ? 'on' : ''}">${LABELS[k]}</button>`).join('')}</div></div></div>
     <div class="set-sec">Editor</div>
     <div class="set-group">${toggle('s-words', 'Word count', 'Show the number of words in the title bar', settings.words)}${toggle('s-spell', 'Spell check', 'Underline misspelled words while typing', settings.spellcheck)}</div>
+    <div class="set-sec">Privacy</div>
+    <div class="set-group">${toggle('s-lock', 'App lock', 'Ask for a PIN when Rhodon opens or comes back after a minute away', lk.enabled)}<div class="set-row" id="s-pin-row"${lk.enabled ? '' : ' hidden'}><span><b>PIN</b><small>Choose a new PIN</small></span><button id="s-pin">Change</button></div>${lk.canBiometric ? `<div id="s-bio-row"${lk.enabled ? '' : ' hidden'}>${toggle('s-bio', 'Fingerprint', 'Unlock with your fingerprint instead of the PIN', lk.biometric)}</div>` : ''}</div>
     <div class="set-sec">Vault</div>
     <div class="set-group"><div class="set-row desktop-only"><span><b>Location</b><small class="mono">${esc(info.vault?.path || '')}</small></span></div><div class="set-row"><span><b>Id</b><small class="mono">${esc(info.vault?.id || '')}</small></span></div></div>
   </div><div class="set-right">
@@ -1010,12 +1013,57 @@ $('btn-settings').onclick = guard(async () => {
       document.querySelectorAll('#s-avatar button').forEach((x) => x.classList.toggle('on', x === b));
     });
     $('s-name').onchange = () => { me.name = $('s-name').value.trim().slice(0, 40) || me.name; $('s-name').value = me.name; localStorage.setItem('name', me.name); };
+    // the PIN prompts replace this dialog, so it opens again afterwards to show the new state
+    const reopen = () => $('btn-settings').click();
+    $('s-lock').onchange = guard(async () => {
+      if ($('s-lock').checked) await choosePin(false);
+      else await inv('set_lock', { pin: null, biometric: false });
+      reopen();
+    });
+    $('s-pin').onclick = guard(async () => { await choosePin(lk.biometric); reopen(); });
+    if ($('s-bio')) $('s-bio').onchange = guard(() => inv('set_lock_biometric', { on: $('s-bio').checked }));
     $('s-words').onchange = () => { settings.words = $('s-words').checked; saveSettings(settings); renderCount(); };
     $('s-spell').onchange = () => {
       settings.spellcheck = $('s-spell').checked; saveSettings(settings);
       cur?.view?.dispatch({ effects: spellCompartment.reconfigure(EditorView.contentAttributes.of(spellcheckAttrs(settings.spellcheck))) });
     };
   });
+});
+
+// ---------- app lock ----------
+// covers the app on launch and after a minute in the background, until the PIN or a fingerprint unlocks it
+const PIN_INPUT = 'type="password" inputmode="numeric" autocomplete="off"';
+async function choosePin(biometric) {
+  const pin = await askText('New PIN', '', [0, 0], PIN_INPUT);
+  if (!pin) return false;
+  if ((await askText('Repeat the PIN', '', [0, 0], PIN_INPUT)) !== pin) { toast('The PINs did not match', { error: true }); return false; }
+  await inv('set_lock', { pin, biometric });
+  toast('App lock is on');
+  return true;
+}
+const unlockApp = () => { document.body.classList.remove('locked'); $('lock').hidden = true; };
+const tryBiometric = () => T.core.invoke('unlock_biometric').then(unlockApp, () => $('lock-pin').focus());
+async function lockApp() {
+  const lk = await T.core.invoke('lock_state').catch(() => ({}));
+  if (!lk.enabled) return;
+  document.body.classList.add('locked'); $('lock').hidden = false;
+  $('lock-pin').value = ''; $('lock-err').textContent = '';
+  $('lock-bio').hidden = !(lk.biometric && lk.canBiometric);
+  if ($('lock-bio').hidden) $('lock-pin').focus(); else tryBiometric();
+}
+$('lock-go').onclick = async () => {
+  try {
+    if (await T.core.invoke('check_pin', { pin: $('lock-pin').value })) { unlockApp(); return; }
+    $('lock-err').textContent = 'Wrong PIN';
+  } catch (e) { $('lock-err').textContent = String(e); }
+  $('lock-pin').value = ''; $('lock-pin').focus();
+};
+$('lock-pin').onkeydown = (e) => { if (e.key === 'Enter') $('lock-go').click(); };
+$('lock-bio').onclick = tryBiometric;
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) hiddenAt = Date.now();
+  else if (hiddenAt && Date.now() - hiddenAt > 60000 && $('lock').hidden) lockApp();
 });
 
 // ---------- updates ----------
@@ -1149,6 +1197,7 @@ document.addEventListener('visibilitychange', guard(async () => {
 (async () => {
   // another file was double-clicked while we run: reload and let app_state route it
   await T.event.listen('launch', async () => { try { await cur?.save?.(); } catch {} location.reload(); });
+  await lockApp();
   checkUpdate();
   try {
     const it = await takeIntent();

@@ -299,3 +299,8 @@ body.mobile .ctx-item { padding:14px 16px; font-size:15px; }
 #fmtbar { display:flex; flex:none; gap:2px; padding:4px 6px; border-top:1px solid var(--line); background:var(--panel); overflow-x:auto; }
 #fmtbar[hidden] { display:none; }
 #fmtbar button { flex:1 0 40px; height:40px; justify-content:center; align-items:center; }
+#lock { position:fixed; left:0; right:0; bottom:0; top:38px; z-index:60; background:var(--bg); display:flex; align-items:center; justify-content:center; }
+#lock[hidden] { display:none; }
+#lock #lock-err { min-height:1.5em; margin:8px 0; }
+body.mobile #lock { top:0; }
+body.locked #title, body.locked #count, body.locked #btn-links { visibility:hidden; }

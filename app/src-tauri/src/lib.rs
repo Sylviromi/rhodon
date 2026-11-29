@@ -12,6 +12,8 @@ struct AppState {
     net: std::sync::Mutex<Option<serde_json::Value>>,
     launch: std::sync::Mutex<Option<PathBuf>>,
     loose: std::sync::Mutex<Option<PathBuf>>,
+    // wrong PINs so far and when the next try is allowed
+    pin_fails: std::sync::Mutex<(u32, Option<std::time::Instant>)>,
 }
 
 struct Handle {
@@ -204,6 +206,109 @@ fn open_uri(st: State<'_, AppState>, uri: String) -> R<()> {
     }
     *st.launch.lock().unwrap() = Some(PathBuf::from(uri));
     Ok(())
+}
+
+// App lock: a salted PIN hash (and the fingerprint choice) in the config folder.
+// It hides the notes from someone holding the unlocked device; the vault files themselves stay readable on disk.
+#[derive(Serialize, serde::Deserialize)]
+struct Lock {
+    salt: String,
+    hash: String,
+    biometric: bool,
+}
+
+fn lock_path(app: &AppHandle) -> Option<PathBuf> {
+    Some(last_vault_file(app)?.with_file_name("lock.json"))
+}
+
+fn read_lock(app: &AppHandle) -> Option<Lock> {
+    serde_json::from_slice(&std::fs::read(lock_path(app)?).ok()?).ok()
+}
+
+fn pin_hash(salt: &str, pin: &str) -> String {
+    use sha2::{Digest, Sha256};
+    hex::encode(Sha256::digest(format!("{salt}:{pin}")))
+}
+
+#[tauri::command]
+fn lock_state(app: AppHandle) -> serde_json::Value {
+    let lock = read_lock(&app);
+    json!({ "enabled": lock.is_some(), "biometric": lock.is_some_and(|l| l.biometric), "canBiometric": can_biometric(&app) })
+}
+
+// pin None turns the lock off
+#[tauri::command]
+fn set_lock(app: AppHandle, pin: Option<String>, biometric: bool) -> R<()> {
+    let path = lock_path(&app).ok_or("no config folder")?;
+    let Some(pin) = pin else {
+        return match std::fs::remove_file(&path) {
+            Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(e(err)),
+            _ => Ok(()),
+        };
+    };
+    if pin.chars().count() < 4 {
+        return Err("use at least 4 digits".into());
+    }
+    let salt = hex::encode(rand::random::<[u8; 16]>());
+    let lock = Lock { hash: pin_hash(&salt, &pin), salt, biometric };
+    std::fs::write(path, serde_json::to_vec(&lock).map_err(e)?).map_err(e)
+}
+
+#[tauri::command]
+fn set_lock_biometric(app: AppHandle, on: bool) -> R<()> {
+    let mut lock = read_lock(&app).ok_or("the app lock is off")?;
+    lock.biometric = on;
+    std::fs::write(lock_path(&app).ok_or("no config folder")?, serde_json::to_vec(&lock).map_err(e)?).map_err(e)
+}
+
+// from the fifth wrong PIN on, each try waits twice as long: 30 s, 60 s, 120 s...
+fn pin_wait(fails: u32) -> Option<std::time::Duration> {
+    (fails >= 5).then(|| std::time::Duration::from_secs(30 << (fails - 5).min(10)))
+}
+
+#[tauri::command]
+fn check_pin(app: AppHandle, st: State<'_, AppState>, pin: String) -> R<bool> {
+    let mut fails = st.pin_fails.lock().unwrap();
+    if let Some(until) = fails.1.filter(|u| *u > std::time::Instant::now()) {
+        return Err(format!("Too many tries. Wait {} s.", (until - std::time::Instant::now()).as_secs() + 1));
+    }
+    if read_lock(&app).is_some_and(|l| pin_hash(&l.salt, &pin) == l.hash) {
+        *fails = (0, None);
+        return Ok(true);
+    }
+    fails.0 += 1;
+    fails.1 = pin_wait(fails.0).map(|d| std::time::Instant::now() + d);
+    Ok(false)
+}
+
+fn can_biometric(app: &AppHandle) -> bool {
+    #[cfg(mobile)]
+    {
+        use tauri_plugin_biometric::BiometricExt;
+        return app.biometric().status().is_ok_and(|s| s.is_available);
+    }
+    #[cfg(desktop)]
+    {
+        let _ = app;
+        false
+    }
+}
+
+#[tauri::command]
+async fn unlock_biometric(app: AppHandle) -> R<()> {
+    #[cfg(mobile)]
+    {
+        use tauri_plugin_biometric::BiometricExt;
+        if !read_lock(&app).is_some_and(|l| l.biometric) {
+            return Err("fingerprint unlock is off".into());
+        }
+        return app.biometric().authenticate("Unlock Rhodon".into(), Default::default()).map_err(e);
+    }
+    #[cfg(desktop)]
+    {
+        let _ = app;
+        Err("not available on this device".into())
+    }
 }
 
 #[derive(Serialize)]
@@ -741,6 +846,8 @@ pub fn run() {
             let _ = w.set_focus();
         }
     }));
+    #[cfg(mobile)]
+    let b = b.plugin(tauri_plugin_biometric::init());
     // Android glue in RhodonPlugin.kt: updates, shares and opened files
     #[cfg(mobile)]
     let b = b.plugin(
@@ -767,7 +874,7 @@ pub fn run() {
     .plugin(tauri_plugin_opener::init())
     .manage(AppState::default())
     .invoke_handler(tauri::generate_handler![
-        app_state, net_state, default_dir, invite_name, open_url, note_index, list_vaults, switch_vault, create_vault, join_vault, list_files, open_doc, doc_update, aware_update, create_file, rename_file, delete_file, create_dir, rename_dir, delete_dir, list_dirs, list_trash, restore_trash, purge_trash, empty_trash, export_vault, import_folder, search, backlinks, invite, read_image, read_loose, write_loose, take_intent, open_uri, set_bars, update_check, install_command, update_now, debug_log
+        app_state, net_state, default_dir, invite_name, open_url, note_index, list_vaults, switch_vault, create_vault, join_vault, list_files, open_doc, doc_update, aware_update, create_file, rename_file, delete_file, create_dir, rename_dir, delete_dir, list_dirs, list_trash, restore_trash, purge_trash, empty_trash, export_vault, import_folder, search, backlinks, invite, read_image, read_loose, write_loose, take_intent, open_uri, set_bars, lock_state, set_lock, set_lock_biometric, check_pin, unlock_biometric, update_check, install_command, update_now, debug_log
     ])
     .build(tauri::generate_context!())
     .expect("error building app")
@@ -786,6 +893,21 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pin_hash_depends_on_salt_and_pin() {
+        assert_eq!(pin_hash("s", "1234"), pin_hash("s", "1234"));
+        assert_ne!(pin_hash("s", "1234"), pin_hash("t", "1234"));
+        assert_ne!(pin_hash("s", "1234"), pin_hash("s", "1235"));
+    }
+
+    #[test]
+    fn wrong_pins_slow_down_from_the_fifth() {
+        assert_eq!(pin_wait(4), None);
+        assert_eq!(pin_wait(5), Some(std::time::Duration::from_secs(30)));
+        assert_eq!(pin_wait(7), Some(std::time::Duration::from_secs(120)));
+        assert!(pin_wait(100).is_some(), "no overflow");
+    }
 
     #[test]
     fn rel_paths() {
