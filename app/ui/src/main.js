@@ -396,13 +396,24 @@ async function renameDir(d) {
   if (!p || p === d) return;
   await call('rename_dir', { from: d, to: p.replace(/\/+$/, '') });
 }
-async function deleteFile(f) {
-  if (!(await confirmBox(`Delete ${f.path}? This syncs to everyone.`))) return;
-  await call('delete_file', { id: f.id });
+// deleted notes go to the local trash; the toast offers to restore exactly the ones this delete trashed
+async function deleteWithUndo(cmd, args, label) {
+  const before = new Set((await inv('list_trash')).map((t) => t.key));
+  const wasOpen = cur?.id;
+  if (!(await call(cmd, args))) return;
+  const keys = (await inv('list_trash')).map((t) => t.key).filter((k) => !before.has(k));
+  if (!keys.length) return;
+  toast(`Deleted ${label}`, { action: ['Undo', guard(async () => {
+    const ids = [];
+    for (const key of keys) ids.push(await inv('restore_trash', { key }));
+    await refreshFiles();
+    if (wasOpen && !cur && ids.length === 1) openFile(ids[0]);
+  })] });
 }
+const deleteFile = (f) => deleteWithUndo('delete_file', { id: f.id }, baseName(f.path));
 async function deleteDir(d) {
   if (!(await confirmBox(`Delete folder ${d} and everything in it? This syncs to everyone.`))) return;
-  await call('delete_dir', { path: d });
+  await deleteWithUndo('delete_dir', { path: d }, d);
 }
 
 // ---------- editor ----------
