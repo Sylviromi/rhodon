@@ -604,6 +604,16 @@ async function showLoose(path) {
   const autosave = () => { clearTimeout(timer); timer = setTimeout(() => save().catch((e) => { $('title').textContent = 'Not saved: ' + e; }), 500); };
   cur = { id: null, path, save };
   cur.view = new EditorView({ parent: $('editor'), state: EditorState.create({ doc: text, extensions: [history(), ...editorExtensions(historyKeymap, [tagPlugin], autosave)] }) });
+  // another program may have changed the file while we were in the background
+  window.addEventListener('focus', guard(async () => {
+    const disk = await inv('read_loose');
+    if (disk === saved) return;
+    const load = () => { saved = disk; cur.view.dispatch({ changes: { from: 0, to: cur.view.state.doc.length, insert: disk } }); clearTimeout(timer); };
+    if (cur.view.state.doc.toString() === saved) load();
+    else toast('This file changed on disk', { action: ['Load it', load] });
+  }));
+  // launch arguments are used once, so a reload opens the vault
+  $('btn-to-vaults').onclick = guard(async () => { await save(); location.reload(); });
   renderCount(cur.view.state.doc);
   cur.view.focus();
 }

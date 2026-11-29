@@ -88,6 +88,7 @@ main { flex:1; display:flex; flex-direction:column; min-width:0; }
 #net:empty { display:none; }
 body.welcome #btn-preview { display:none; }
 body.loose #side, body.loose #resizer { display:none; }
+body:not(.loose) #btn-to-vaults { display:none; }
 @keyframes net-pulse { 50% { opacity:.45; } }
 .cm-editor { height:100%; background:var(--bg); color:var(--fg); }
 .cm-editor.cm-focused { outline:none; }
