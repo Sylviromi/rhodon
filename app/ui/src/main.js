@@ -768,9 +768,9 @@ $('btn-vaults').onclick = guard(async () => {
     wireVaultForm();
   }, `<h3 class="w-h">New or join vault</h3>${vaultForm()}`);
 });
+const COPY = '<svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>';
 $('btn-invite').onclick = guard(async () => {
   const code = await inv('invite');
-  const COPY = '<svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>';
   dlg('Invite', `<div class="set-sec">Invite code</div><div class="set-group"><div class="set-row"><span class="invite-code mono">${esc(code)}</span><button id="copy" class="icon" title="Copy" aria-label="Copy">${COPY}</button></div></div><p class="set-note">Anyone with this code can read and edit the whole vault. It contains the encryption key, so send it over a private channel. The copy clears itself after 30 seconds.</p>`, () => {
     $('copy').onclick = guard(async () => {
       await copyEphemeral(code);
@@ -867,6 +867,16 @@ $('btn-settings').onclick = guard(async () => {
   });
 });
 
+// ---------- updates ----------
+async function checkUpdate() {
+  // raw invoke: being offline is not an error worth reporting
+  const news = await T.core.invoke('update_check').catch(() => []);
+  $('btn-update').hidden = !news.length;
+  if (!news.length) return;
+  const cmd = await inv('install_command');
+  $('btn-update').onclick = () => dlg('Update available', `<div class="set-sec">${news.length} new ${news.length === 1 ? 'change' : 'changes'} on GitHub</div><div class="set-group"><ul class="update-list">${news.map((n) => `<li>${esc(n)}</li>`).join('')}</ul></div><div class="set-sec">To update, close Rhodon and run</div><div class="set-group"><div class="set-row"><span class="invite-code mono">${esc(cmd)}</span><button id="copy" class="icon" title="Copy" aria-label="Copy">${COPY}</button></div></div>`, () => { $('copy').onclick = () => { navigator.clipboard.writeText(cmd); $('copy').classList.add('done'); }; });
+}
+
 // ---------- status + events ----------
 const NET_ICON = {
   on: 'M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM10 17l-3.5-3.5 1.41-1.41L10 14.17 15.59 8.58 17 10l-7 7z',
@@ -945,6 +955,7 @@ async function showApp() {
 (async () => {
   // another file was double-clicked while we run: reload and let app_state route it
   await T.event.listen('launch', async () => { try { await cur?.save?.(); } catch {} location.reload(); });
+  checkUpdate();
   try {
     const st = await inv('app_state');
     if (st.open?.loose) await showLoose(st.open.loose);
@@ -956,4 +967,4 @@ async function showApp() {
   } catch (error) { showFatal(error); }
 })();
 
-window.__rhodon = { openFile, inv, get cur() { return cur; }, get files() { return files; } };
+window.__rhodon = { openFile, inv, checkUpdate, get cur() { return cur; }, get files() { return files; } };

@@ -300,6 +300,35 @@ async fn read_image(st: State<'_, AppState>, path: String) -> R<String> {
     Ok(format!("data:{mime};base64,{}", B64.encode(bytes)))
 }
 
+// subjects of commits on origin/main that this build lacks, via the user's own git credentials
+#[tauri::command]
+async fn update_check() -> R<Vec<String>> {
+    let commit = env!("RHODON_COMMIT");
+    if commit.is_empty() {
+        return Ok(vec![]);
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let git = move |args: &[&str]| -> R<String> {
+        let o = std::process::Command::new("git").arg("-C").arg(&root).args(args).env("GIT_TERMINAL_PROMPT", "0").output().map_err(e)?;
+        if !o.status.success() {
+            return Err(String::from_utf8_lossy(&o.stderr).trim().to_string());
+        }
+        Ok(String::from_utf8_lossy(&o.stdout).to_string())
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        git(&["fetch", "-q", "origin", "main"])?;
+        Ok(git(&["log", "--format=%s", &format!("{commit}..origin/main")])?.lines().map(String::from).collect())
+    })
+    .await
+    .map_err(e)?
+}
+
+#[tauri::command]
+fn install_command() -> String {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/install.sh");
+    std::fs::canonicalize(&p).unwrap_or(p).to_string_lossy().into()
+}
+
 #[derive(Serialize)]
 struct NoteOutline {
     path: String,
@@ -590,7 +619,7 @@ pub fn run() {
     .plugin(tauri_plugin_dialog::init())
     .manage(AppState::default())
     .invoke_handler(tauri::generate_handler![
-        app_state, net_state, default_dir, invite_name, open_url, note_index, list_vaults, switch_vault, create_vault, join_vault, list_files, open_doc, doc_update, aware_update, create_file, rename_file, delete_file, create_dir, rename_dir, delete_dir, list_dirs, list_trash, restore_trash, purge_trash, empty_trash, export_vault, import_folder, search, invite, read_image, read_loose, write_loose, debug_log
+        app_state, net_state, default_dir, invite_name, open_url, note_index, list_vaults, switch_vault, create_vault, join_vault, list_files, open_doc, doc_update, aware_update, create_file, rename_file, delete_file, create_dir, rename_dir, delete_dir, list_dirs, list_trash, restore_trash, purge_trash, empty_trash, export_vault, import_folder, search, invite, read_image, read_loose, write_loose, update_check, install_command, debug_log
     ])
     .build(tauri::generate_context!())
     .expect("error building app")
