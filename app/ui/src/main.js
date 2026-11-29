@@ -901,7 +901,21 @@ async function checkUpdate() {
   $('btn-update').hidden = !news.length;
   if (!news.length) return;
   const cmd = await inv('install_command');
-  $('btn-update').onclick = () => dlg('Update available', `<div class="set-sec">${news.length} new ${news.length === 1 ? 'change' : 'changes'} on GitHub</div><div class="set-group"><ul class="update-list">${news.map((n) => `<li>${esc(n)}</li>`).join('')}</ul></div><div class="set-sec">To update, close Rhodon and run</div><div class="set-group"><div class="set-row"><span class="invite-code mono">${esc(cmd)}</span><button id="copy" class="icon" title="Copy" aria-label="Copy">${COPY}</button></div></div>`, () => { $('copy').onclick = () => { navigator.clipboard.writeText(cmd); $('copy').classList.add('done'); }; });
+  $('btn-update').onclick = () => dlg('Update available', `<div class="set-sec">${news.length} new ${news.length === 1 ? 'change' : 'changes'} on GitHub</div><div class="set-group"><ul class="update-list">${news.map((n) => `<li>${esc(n)}</li>`).join('')}</ul></div><div class="set-group" style="margin-top:12px"><div class="set-row"><span><b>Update now</b><small id="u-msg">Pulls from GitHub, rebuilds and restarts Rhodon. Takes a few minutes.</small></span><button id="u-go">Update</button></div></div><div id="u-err" hidden><div class="set-sec">Update failed</div><div class="set-group"><div class="set-row"><span class="invite-code mono" id="u-log" style="white-space:pre-wrap"></span></div></div><p class="set-note">You can also close Rhodon and run <span class="mono">${esc(cmd)}</span></p></div>`, () => {
+    $('u-go').onclick = async () => {
+      $('u-go').disabled = true; $('u-go').textContent = 'Updating...';
+      $('u-msg').textContent = 'Pulling and building. Rhodon restarts when it is done.';
+      $('u-err').hidden = true;
+      try { await cur?.save?.(); } catch {}
+      await drainWrites();
+      // raw invoke: the failure is shown here with the build log, not in a toast
+      try { await T.core.invoke('update_now'); } catch (e) {
+        $('u-log').textContent = String(e); $('u-err').hidden = false;
+        $('u-go').disabled = false; $('u-go').textContent = 'Try again';
+        $('u-msg').textContent = 'Pulls from GitHub, rebuilds and restarts Rhodon. Takes a few minutes.';
+      }
+    };
+  });
 }
 
 // ---------- status + events ----------

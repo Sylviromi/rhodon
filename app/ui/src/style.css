@@ -29,7 +29,7 @@ h1 { margin:0 0 4px; }
 #titlebar #title { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #titlebar #count { font-size:12px; white-space:nowrap; }
 #btn-preview { margin-left:2px; }
-#btn-update { display:inline-flex; align-items:center; gap:4px; font-size:12px; padding:2px 10px 2px 6px; border-radius:999px; background:var(--accent); color:var(--on-accent); white-space:nowrap; }
+#btn-update { display:inline-flex; align-items:center; gap:5px; font-size:12px; padding:2px 8px 2px 6px; border-radius:999px; background:var(--hover); color:var(--accent); white-space:nowrap; }
 #btn-update[hidden] { display:none; }
 .update-list { margin:0; padding:10px 14px 10px 30px; max-height:220px; overflow:auto; font-size:13px; }
 #wincontrols { display:flex; align-self:stretch; }
