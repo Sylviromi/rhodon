@@ -458,7 +458,7 @@ async function followWikilink(name) {
     const pos = headingPosition(view.state, section);
     if (pos != null) {
       view.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: 'center' }) });
-      if (!previewOn) view.focus();
+      if (editorShown()) view.focus();
     }
   }
 }
@@ -502,6 +502,9 @@ marked.use({
   ],
 });
 let previewOn = false;
+let split = false;
+// the editor is visible on its own or beside the preview
+const editorShown = () => !previewOn || split;
 const emptyPane = (msg) => msg ? `<div class="md"><p class="muted" style="padding:24px">${esc(msg)}</p></div>` : '';
 const SHORTCUTS = [['Ctrl+P', 'Open a note'], ['Ctrl+N', 'New note'], ['Ctrl+Shift+F', 'Search all notes']];
 const emptyState = (msg) => `<div class="empty">${msg ? `<p>${esc(msg)}</p>` : ''}<dl>${SHORTCUTS.map(([k, d]) => `<dt><kbd>${k}</kbd></dt><dd>${d}</dd>`).join('')}</dl></div>`;
@@ -550,13 +553,17 @@ $('preview').onclick = (e) => {
   else if (a.dataset.wiki) { followNote(a.dataset.wiki); }
   else if (/^(https?:|mailto:)/.test(a.getAttribute('href') || '')) fire('open_url', { url: a.getAttribute('href') });
 };
-function setPreview(on) {
-  previewOn = on;
-  $('preview').hidden = !on; $('editor').hidden = on;
-  $('btn-preview').classList.toggle('on', on);
-  if (on) renderPreview(); else cur?.view?.focus();
+function setPreview(on, sideBySide = false) {
+  previewOn = on; split = on && sideBySide;
+  $('preview').hidden = !on; $('editor').hidden = !editorShown();
+  document.querySelector('main').classList.toggle('split', split);
+  $('btn-preview').classList.toggle('on', on && !split);
+  $('btn-split').classList.toggle('on', split);
+  if (on) renderPreview();
+  if (editorShown()) cur?.view?.focus();
 }
-$('btn-preview').onclick = () => setPreview(!previewOn);
+$('btn-preview').onclick = () => setPreview(!previewOn || split);
+$('btn-split').onclick = () => setPreview(!split, !split);
 
 function renderCount(doc) {
   const text = doc ? doc.toString() : cur?.view ? cur.view.state.doc.toString() : '';
@@ -570,8 +577,8 @@ function closeCurrent(msg) {
   cur.view?.destroy(); cur.awareness.destroy(); cur.ydoc.destroy(); cur = null;
   // Both panes are cleared so a closed note can never leave its preview behind.
   // The notice goes into the pane the reader is actually looking at.
-  $('editor').innerHTML = previewOn ? '' : emptyState(msg);
-  $('preview').innerHTML = previewOn ? emptyPane(msg || 'No note open') : '';
+  $('editor').innerHTML = editorShown() ? emptyState(msg) : '';
+  $('preview').innerHTML = previewOn && !split ? emptyPane(msg || 'No note open') : '';
   $('title').textContent = 'No note open';
   renderCount();
   renderTree();
@@ -661,7 +668,7 @@ async function openFile(id) {
     }),
   });
   renderPreview();
-  if (!previewOn) mine.view.focus();
+  if (editorShown()) mine.view.focus();
   renderTree();
   renderCount(mine.view.state.doc);
 }
