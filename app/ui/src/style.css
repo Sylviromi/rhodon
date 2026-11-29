@@ -250,3 +250,18 @@ button.icon.done { color:var(--ok); }
 #preview a.img-remote::before { content:"↗ "; }
 #preview a.img-remote:hover { color:var(--accent); }
 .set-row.pick.missing { opacity:.6; cursor:not-allowed; }
+
+/* phones: the sidebar is a drawer, the system draws the window */
+#titlebar #btn-menu, #btn-new { display:none; }
+body.mobile #wincontrols, body.mobile #resizers, body.mobile #resizer, body.mobile #titlebar .brand, body.mobile #count, body.mobile .set-row:has(#w-path) { display:none; }
+body.mobile #titlebar { height:46px; padding:0 6px 0 4px; gap:6px; }
+body.mobile #titlebar button.icon, body.mobile #titlebar #btn-preview { padding:8px; }
+body.mobile:not(.loose):not(.welcome) #titlebar #btn-menu, body.mobile #btn-new { display:flex; }
+body.mobile aside { position:fixed; z-index:20; top:0; bottom:0; left:0; width:min(320px, 85vw) !important; transform:translateX(-100%); transition:transform .2s ease-out; }
+body.mobile.drawer aside { transform:none; box-shadow:0 6px 20px var(--shadow); }
+body.mobile.drawer #layout::after { content:""; position:fixed; inset:0; z-index:19; background:var(--scrim); }
+body.mobile .side-top input, body.mobile .side-bottom button { height:38px; }
+body.mobile .node { height:40px; }
+body.mobile .esc-hint { visibility:hidden; }
+body.mobile .cm-scroller { padding:8px 0; }
+body.mobile .cm-line { padding:0 10px; }

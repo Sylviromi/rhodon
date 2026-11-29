@@ -8,6 +8,7 @@
 </head>
 <body>
   <header id="titlebar" data-tauri-drag-region>
+    <button id="btn-menu" class="icon" title="Notes" aria-label="Notes"><svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z"/></svg></button>
     <span class="brand" data-tauri-drag-region>Rhodon</span>
     <span id="title" class="muted">No note open</span>
     <span id="count" class="muted"></span>
@@ -29,6 +30,7 @@
     <aside id="side">
       <div class="side-top">
         <input id="q" placeholder="Search notes  (Ctrl+Shift+F)">
+        <button id="btn-new" class="icon" title="New note" aria-label="New note"><svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6z"/></svg></button>
       </div>
       <div id="tree"></div>
       <div id="results" hidden></div>

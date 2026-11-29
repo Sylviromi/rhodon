@@ -32,6 +32,13 @@ import { sanitizePreviewHtml } from './preview-html.js';
 
 const T = window.__TAURI__;
 const $ = (id) => document.getElementById(id);
+const mobile = /Android/i.test(navigator.userAgent);
+document.body.classList.toggle('mobile', mobile);
+if (mobile) $('q').placeholder = 'Search notes';
+const drawer = (open) => document.body.classList.toggle('drawer', open);
+$('btn-menu').onclick = () => drawer(!document.body.classList.contains('drawer'));
+// taps on the dimmed area beside the drawer land on #layout itself
+$('layout').addEventListener('click', (e) => { if (e.target === $('layout')) drawer(false); });
 
 // Every IPC failure is logged and shown once per command; repeats are counted.
 // Callers still get the rejection so they can keep their local fallbacks.
@@ -388,6 +395,7 @@ async function newFile(dir = cur?.path.includes('/') ? cur.path.slice(0, cur.pat
     toast(`Created ${baseName(p)}`, { action: ['Rename', () => renameCurrent()] });
   } catch {}
 }
+$('btn-new').onclick = () => newFile();
 const renameCurrent = () => { const f = cur && files.find((x) => x.id === cur.id); if (f) renameFile(f); };
 $('title').onclick = renameCurrent;
 async function newFolder(parent) {
@@ -507,7 +515,7 @@ let split = false;
 const editorShown = () => !previewOn || split;
 const emptyPane = (msg) => msg ? `<div class="md"><p class="muted" style="padding:24px">${esc(msg)}</p></div>` : '';
 const SHORTCUTS = [['Ctrl+P', 'Open a note'], ['Ctrl+N', 'New note'], ['Ctrl+Shift+F', 'Search all notes']];
-const emptyState = (msg) => `<div class="empty">${msg ? `<p>${esc(msg)}</p>` : ''}<dl>${SHORTCUTS.map(([k, d]) => `<dt><kbd>${k}</kbd></dt><dd>${d}</dd>`).join('')}</dl></div>`;
+const emptyState = (msg) => mobile ? `<div class="empty"><p>${esc(msg || 'Open the menu to pick a note')}</p></div>` : `<div class="empty">${msg ? `<p>${esc(msg)}</p>` : ''}<dl>${SHORTCUTS.map(([k, d]) => `<dt><kbd>${k}</kbd></dt><dd>${d}</dd>`).join('')}</dl></div>`;
 const imageCache = new Map();
 async function loadPreviewImage(img) {
   const path = img.dataset.localSrc;
@@ -627,6 +635,7 @@ async function showLoose(path) {
 
 async function openFile(id) {
   const f = files.find((x) => x.id === id); if (!f) return;
+  drawer(false);
   if (cur?.id === id) return;
   unread.delete(id);
   closeCurrent();
@@ -750,7 +759,7 @@ document.addEventListener('keydown', (e) => {
 
 // ---------- invite / settings ----------
 const XICON = '<svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>';
-const dlg = (title, body, onMount, side) => modal(`${side ? '<div class="set-split fit no-themes"><div class="set-left">' : ''}<div class="set-head"><h3>${title}</h3><span class="muted" style="font-size:12px;margin-left:auto;margin-right:10px">Esc to close</span><button id="d-x" class="icon" title="Close" aria-label="Close">${XICON}</button></div>${body}${side ? `</div><div class="set-right set-form">${side}</div></div>` : ''}`, (close) => {
+const dlg = (title, body, onMount, side) => modal(`${side ? '<div class="set-split fit no-themes"><div class="set-left">' : ''}<div class="set-head"><h3>${title}</h3><span class="muted esc-hint" style="font-size:12px;margin-left:auto;margin-right:10px">Esc to close</span><button id="d-x" class="icon" title="Close" aria-label="Close">${XICON}</button></div>${body}${side ? `</div><div class="set-right set-form">${side}</div></div>` : ''}`, (close) => {
   const end = () => { document.removeEventListener('keydown', onKey, true); close(); };
   function onKey(e) {
     if ($('modal').hidden || $('modal').classList.contains('closing')) document.removeEventListener('keydown', onKey, true);
@@ -847,7 +856,7 @@ $('btn-settings').onclick = guard(async () => {
   const kindOf = (n) => (themeVars(themes[n]).dark ? MOON : SUN);
   const X = '<svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>';
   modal(`<div class="set-split no-themes"><div class="set-left">
-    <div class="set-head"><h3>Settings</h3><span class="muted" style="font-size:12px;margin-left:auto;margin-right:10px">Esc to close</span><button id="s-x" class="icon" title="Close" aria-label="Close">${X}</button></div>
+    <div class="set-head"><h3>Settings</h3><span class="muted esc-hint" style="font-size:12px;margin-left:auto;margin-right:10px">Esc to close</span><button id="s-x" class="icon" title="Close" aria-label="Close">${X}</button></div>
     <div class="set-sec">Profile</div>
     <div class="set-group"><div class="set-row"><span><b>Icon</b><small>Shown next to files you are in</small></span><div class="seg" id="s-avatar">${Object.entries(AVATARS).map(([k, a]) => `<button data-k="${k}" title="${a.label}" class="${k === settings.avatar ? 'on' : ''}"><svg viewBox="0 0 32 32" width="22" height="22" fill="currentColor" style="display:block">${a.svg}</svg></button>`).join('')}</div></div><label class="set-row"><span><b>Name</b><small>Shown on your cursor to collaborators</small></span><input id="s-name" value="${esc(me.name)}"></label></div>
     <div class="set-sec">Appearance</div>
@@ -921,24 +930,28 @@ $('btn-settings').onclick = guard(async () => {
 });
 
 // ---------- updates ----------
+const UPDATE_HINT = mobile ? 'Downloads the new version and opens the Android installer.' : 'Pulls from GitHub, rebuilds and restarts Rhodon. Takes a few minutes.';
 async function checkUpdate() {
   // raw invoke: being offline is not an error worth reporting
   const news = await T.core.invoke('update_check').catch(() => []);
   $('btn-update').hidden = !news.length;
   if (!news.length) return;
   const cmd = await inv('install_command');
-  $('btn-update').onclick = () => dlg('Update available', `<div class="set-sec">${news.length} new ${news.length === 1 ? 'change' : 'changes'} on GitHub</div><div class="set-group"><ul class="update-list">${news.map((n) => `<li>${esc(n)}</li>`).join('')}</ul></div><div class="set-group" style="margin-top:12px"><div class="set-row"><span><b>Update now</b><small id="u-msg">Pulls from GitHub, rebuilds and restarts Rhodon. Takes a few minutes.</small></span><button id="u-go">Update</button></div></div><div id="u-err" hidden><div class="set-sec">Update failed</div><div class="set-group"><div class="set-row"><span class="invite-code mono" id="u-log" style="white-space:pre-wrap"></span></div></div><p class="set-note">You can also close Rhodon and run <span class="mono">${esc(cmd)}</span></p></div>`, () => {
+  $('btn-update').onclick = () => dlg('Update available', `<div class="set-sec">${news.length} new ${news.length === 1 ? 'change' : 'changes'}${mobile ? '' : ' on GitHub'}</div><div class="set-group"><ul class="update-list">${news.map((n) => `<li>${esc(n)}</li>`).join('')}</ul></div><div class="set-group" style="margin-top:12px"><div class="set-row"><span><b>Update now</b><small id="u-msg">${UPDATE_HINT}</small></span><button id="u-go">Update</button></div></div><div id="u-err" hidden><div class="set-sec">Update failed</div><div class="set-group"><div class="set-row"><span class="invite-code mono" id="u-log" style="white-space:pre-wrap"></span></div></div>${mobile ? '' : `<p class="set-note">You can also close Rhodon and run <span class="mono">${esc(cmd)}</span></p>`}</div>`, () => {
     $('u-go').onclick = async () => {
       $('u-go').disabled = true; $('u-go').textContent = 'Updating...';
-      $('u-msg').textContent = 'Pulling and building. Rhodon restarts when it is done.';
+      $('u-msg').textContent = mobile ? 'Downloading...' : 'Pulling and building. Rhodon restarts when it is done.';
       $('u-err').hidden = true;
       try { await cur?.save?.(); } catch {}
       await drainWrites();
       // raw invoke: the failure is shown here with the build log, not in a toast
-      try { await T.core.invoke('update_now'); } catch (e) {
+      try {
+        await T.core.invoke('update_now');
+        if (mobile) { $('u-msg').textContent = 'Confirm the install in the Android prompt.'; $('u-go').textContent = 'Update'; $('u-go').disabled = false; }
+      } catch (e) {
         $('u-log').textContent = String(e); $('u-err').hidden = false;
         $('u-go').disabled = false; $('u-go').textContent = 'Try again';
-        $('u-msg').textContent = 'Pulls from GitHub, rebuilds and restarts Rhodon. Takes a few minutes.';
+        $('u-msg').textContent = UPDATE_HINT;
       }
     };
   });
