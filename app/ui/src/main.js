@@ -494,6 +494,8 @@ marked.use({
 });
 let previewOn = false;
 const emptyPane = (msg) => msg ? `<div class="md"><p class="muted" style="padding:24px">${esc(msg)}</p></div>` : '';
+const SHORTCUTS = [['Ctrl+P', 'Open a note'], ['Ctrl+N', 'New note'], ['Ctrl+Shift+F', 'Search all notes']];
+const emptyState = (msg) => `<div class="empty">${msg ? `<p>${esc(msg)}</p>` : ''}<dl>${SHORTCUTS.map(([k, d]) => `<dt><kbd>${k}</kbd></dt><dd>${d}</dd>`).join('')}</dl></div>`;
 const imageCache = new Map();
 async function loadPreviewImage(img) {
   const path = img.dataset.localSrc;
@@ -559,7 +561,7 @@ function closeCurrent(msg) {
   cur.view?.destroy(); cur.awareness.destroy(); cur.ydoc.destroy(); cur = null;
   // Both panes are cleared so a closed note can never leave its preview behind.
   // The notice goes into the pane the reader is actually looking at.
-  $('editor').innerHTML = !previewOn && msg ? `<p class="muted" style="padding:24px">${esc(msg)}</p>` : '';
+  $('editor').innerHTML = previewOn ? '' : emptyState(msg);
   $('preview').innerHTML = previewOn ? emptyPane(msg || 'No note open') : '';
   $('title').textContent = 'No note open';
   renderCount();
@@ -628,6 +630,7 @@ async function openFile(id) {
   Y.applyUpdate(ydoc, fromB64(state), 'remote');
   const ytext = ydoc.getText('t');
   const undo = new Y.UndoManager(ytext);
+  $('editor').replaceChildren();
   mine.view = new EditorView({
     parent: $('editor'),
     state: EditorState.create({
@@ -975,6 +978,7 @@ async function showApp() {
     if (net) { netState = { online: net.state === 'online', msg: net.msg || '' }; renderNet(); }
   } catch { /* reported by inv; keep the current indicator */ }
   renderNet();
+  if (!cur) $('editor').innerHTML = emptyState();
 }
 
 (async () => {

@@ -76,6 +76,12 @@ aside { width:270px; flex:none; background:var(--panel); display:flex; flex-dire
 .node.file .ico { color:var(--muted); }
 main { flex:1; display:flex; flex-direction:column; min-width:0; }
 #editor { flex:1; overflow:auto; }
+.empty { height:100%; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; color:var(--muted); user-select:none; }
+.empty p { margin:0; }
+.empty dl { display:grid; grid-template-columns:auto auto; gap:8px 16px; margin:0; font-size:13px; }
+.empty dt { text-align:right; }
+.empty dd { margin:0; }
+.empty kbd { font:12px ui-monospace, monospace; padding:2px 6px; border-radius:4px; background:var(--hover); color:var(--fg); }
 #net { display:inline-flex; align-items:center; gap:5px; font-size:12px; padding:2px 8px 2px 6px; border-radius:999px; background:var(--hover); cursor:default; white-space:nowrap; }
 #net.on { color:var(--ok); } #net.off { color:var(--err); } #net.local { color:var(--muted); } #net.wait { color:var(--muted); animation:net-pulse 1.2s ease-in-out infinite; }
 #net:empty { display:none; }
