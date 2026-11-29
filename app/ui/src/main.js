@@ -38,6 +38,18 @@ document.body.classList.toggle('mobile', mobile);
 if (mobile) $('q').placeholder = 'Search notes';
 const drawer = (open) => document.body.classList.toggle('drawer', open);
 $('btn-menu').onclick = () => drawer(!document.body.classList.contains('drawer'));
+// swipe right to open the drawer, left to close it (the screen edge itself belongs to Android's back gesture)
+if (mobile) {
+  let start = null;
+  $('layout').addEventListener('touchstart', (e) => { const t = e.touches[0]; start = e.touches.length === 1 ? { x: t.clientX, y: t.clientY } : null; }, { passive: true });
+  $('layout').addEventListener('touchmove', (e) => {
+    if (!start || document.body.classList.contains('loose')) return;
+    const dx = e.touches[0].clientX - start.x, dy = e.touches[0].clientY - start.y;
+    if (Math.abs(dx) < 60 || Math.abs(dy) > Math.abs(dx) / 2) return;
+    drawer(dx > 0);
+    start = null;
+  }, { passive: true });
+}
 // taps on the dimmed area beside the drawer land on #layout itself
 $('layout').addEventListener('click', (e) => { if (e.target === $('layout')) drawer(false); });
 
