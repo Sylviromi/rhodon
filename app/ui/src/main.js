@@ -404,10 +404,14 @@ async function refreshFiles() {
 }
 
 // a new note lands next to the open one, named Untitled until renamed from the title bar
-async function newFile(dir = cur?.path.includes('/') ? cur.path.slice(0, cur.path.lastIndexOf('/')) : '') {
+const uniquePath = (dir, name) => {
   const taken = new Set(files.map((f) => f.path));
   let p;
-  for (let n = 1; taken.has(p = joinPath(dir, n === 1 ? 'Untitled.md' : `Untitled ${n}.md`)); n++);
+  for (let n = 1; taken.has(p = joinPath(dir, n === 1 ? `${name}.md` : `${name} ${n}.md`)); n++);
+  return p;
+};
+async function newFile(dir = cur?.path.includes('/') ? cur.path.slice(0, cur.path.lastIndexOf('/')) : '') {
+  const p = uniquePath(dir, 'Untitled');
   if (dir) { openFolders.add(dir + '/'); saveOpen(); }
   try {
     const id = await inv('create_file', { path: p });
@@ -641,7 +645,8 @@ if (mobile) {
 async function showLoose(path) {
   document.body.classList.add('loose');
   $('welcome').hidden = true; $('app').hidden = false;
-  $('title').textContent = path;
+  const shown = (mobile && sessionStorage.getItem('looseName')) || path;
+  $('title').textContent = shown;
   let text;
   try { text = await inv('read_loose'); } catch (e) { $('editor').innerHTML = `<p class="muted" style="padding:24px">${esc(String(e))}</p>`; return; }
   let timer, saved = text;
@@ -650,7 +655,7 @@ async function showLoose(path) {
     const t = cur.view.state.doc.toString();
     if (t === saved) return;
     await inv('write_loose', { text: t });
-    saved = t; $('title').textContent = path;
+    saved = t; $('title').textContent = shown;
   };
   const autosave = () => { clearTimeout(timer); timer = setTimeout(() => save().catch((e) => { $('title').textContent = 'Not saved: ' + e; }), 500); };
   cur = { id: null, path, save };
@@ -1071,18 +1076,43 @@ async function showApp() {
   if (!cur) $('editor').innerHTML = emptyState();
 }
 
+// Android: a file opened from another app goes to the loose editor (through app_state, like a desktop launch)
+async function takeIntent() {
+  const it = mobile ? await inv('take_intent').catch(() => ({})) : {};
+  if (it.view) { await inv('open_uri', { uri: it.view }); sessionStorage.setItem('looseName', it.name || ''); }
+  return it;
+}
+// text or a link shared into Rhodon becomes a new note at the top of the vault
+async function saveShared({ share: text, subject }) {
+  if (document.body.classList.contains('loose') || $('app').hidden) { toast('Open a vault to save shared text', { error: true }); return; }
+  const url = /^https?:\/\/\S+$/.test(text.trim()) && new URL(text.trim());
+  const name = (subject || (url ? url.hostname : text.split('\n')[0])).replace(/[\\/:*?"<>|#^[\]]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60) || 'Shared note';
+  const id = await inv('create_file', { path: uniquePath('', name) });
+  await refreshFiles();
+  await openFile(id);
+  cur?.view?.dispatch({ changes: { from: 0, insert: (subject ? `# ${subject}\n\n` : '') + text.trim() + '\n' } });
+}
+document.addEventListener('visibilitychange', guard(async () => {
+  if (document.hidden || !mobile) return;
+  const it = await takeIntent();
+  if (it.view) { try { await cur?.save?.(); } catch {} location.reload(); }
+  else if (it.share) await saveShared(it);
+}));
+
 (async () => {
   // another file was double-clicked while we run: reload and let app_state route it
   await T.event.listen('launch', async () => { try { await cur?.save?.(); } catch {} location.reload(); });
   checkUpdate();
   try {
+    const it = await takeIntent();
     const st = await inv('app_state');
     if (st.open?.loose) await showLoose(st.open.loose);
     else if (st.vault) {
       await showApp();
       // the double-clicked note, else the one open when the app last closed
       const f = files.find((x) => x.path === st.open?.note) || files.find((x) => x.id === localStorage.getItem(lastKey));
-      if (f) openFile(f.id);
+      if (it.share) await saveShared(it);
+      else if (f) openFile(f.id);
     } else await showWelcome(st.error);
   } catch (error) { showFatal(error); }
 })();

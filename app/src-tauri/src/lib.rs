@@ -145,15 +145,54 @@ async fn open_launch(app: &AppHandle, st: &State<'_, AppState>, p: PathBuf) -> R
 }
 
 #[tauri::command]
-fn read_loose(st: State<'_, AppState>) -> R<String> {
+fn read_loose(app: AppHandle, st: State<'_, AppState>) -> R<String> {
     let p = st.loose.lock().unwrap().clone().ok_or("no file open")?;
+    #[cfg(mobile)]
+    if let Some(uri) = content_uri(&p) {
+        let r: serde_json::Value = app.state::<Android>().0.run_mobile_plugin("readUri", json!({ "uri": uri })).map_err(e)?;
+        return Ok(r["text"].as_str().unwrap_or_default().to_string());
+    }
+    let _ = app;
     std::fs::read_to_string(p).map_err(e)
 }
 
 #[tauri::command]
-fn write_loose(st: State<'_, AppState>, text: String) -> R<()> {
+fn write_loose(app: AppHandle, st: State<'_, AppState>, text: String) -> R<()> {
     let p = st.loose.lock().unwrap().clone().ok_or("no file open")?;
+    #[cfg(mobile)]
+    if let Some(uri) = content_uri(&p) {
+        return app.state::<Android>().0.run_mobile_plugin::<serde_json::Value>("writeUri", json!({ "uri": uri, "text": text })).map(|_| ()).map_err(e);
+    }
+    let _ = app;
     std::fs::write(p, text).map_err(e)
+}
+
+// files opened from other Android apps arrive as content:// links, read and written through the plugin
+#[cfg(mobile)]
+fn content_uri(p: &Path) -> Option<&str> {
+    p.to_str().filter(|s| s.starts_with("content://"))
+}
+
+// a share or open request from another app, taken once ({} when there is none)
+#[tauri::command]
+fn take_intent(app: AppHandle) -> R<serde_json::Value> {
+    #[cfg(mobile)]
+    return app.state::<Android>().0.run_mobile_plugin("takeIntent", json!({})).map_err(e);
+    #[cfg(desktop)]
+    {
+        let _ = app;
+        Ok(json!({}))
+    }
+}
+
+// route a content:// file from another app like a double-clicked file on desktop: app_state opens it in the loose editor
+#[tauri::command]
+fn open_uri(st: State<'_, AppState>, uri: String) -> R<()> {
+    if !uri.starts_with("content://") {
+        return Err("unsupported link".into());
+    }
+    *st.launch.lock().unwrap() = Some(PathBuf::from(uri));
+    Ok(())
 }
 
 #[derive(Serialize)]
@@ -374,7 +413,7 @@ fn missing_commits() -> R<Vec<String>> {
 }
 
 #[cfg(mobile)]
-struct Installer(tauri::plugin::PluginHandle<tauri::Wry>);
+struct Android(tauri::plugin::PluginHandle<tauri::Wry>);
 
 // download the published APK and hand it to Android's installer
 #[cfg(mobile)]
@@ -384,7 +423,7 @@ async fn update_now(app: AppHandle) -> R<()> {
     let bytes = tauri::async_runtime::spawn_blocking(|| http_get("/app/rhodon.apk")).await.map_err(e)??;
     std::fs::create_dir_all(apk.parent().unwrap()).map_err(e)?;
     std::fs::write(&apk, bytes).map_err(e)?;
-    app.state::<Installer>().0.run_mobile_plugin::<serde_json::Value>("install", json!({ "path": apk })).map_err(e)?;
+    app.state::<Android>().0.run_mobile_plugin::<serde_json::Value>("install", json!({ "path": apk })).map_err(e)?;
     Ok(())
 }
 
@@ -686,12 +725,12 @@ pub fn run() {
             let _ = w.set_focus();
         }
     }));
-    // Android's package installer, reached through InstallerPlugin.kt
+    // Android glue in RhodonPlugin.kt: updates, shares and opened files
     #[cfg(mobile)]
     let b = b.plugin(
-        tauri::plugin::Builder::<tauri::Wry, ()>::new("installer")
+        tauri::plugin::Builder::<tauri::Wry, ()>::new("rhodon")
             .setup(|app, api| {
-                app.manage(Installer(api.register_android_plugin("app.rhodon.notes", "InstallerPlugin")?));
+                app.manage(Android(api.register_android_plugin("app.rhodon.notes", "RhodonPlugin")?));
                 Ok(())
             })
             .build(),
@@ -712,7 +751,7 @@ pub fn run() {
     .plugin(tauri_plugin_opener::init())
     .manage(AppState::default())
     .invoke_handler(tauri::generate_handler![
-        app_state, net_state, default_dir, invite_name, open_url, note_index, list_vaults, switch_vault, create_vault, join_vault, list_files, open_doc, doc_update, aware_update, create_file, rename_file, delete_file, create_dir, rename_dir, delete_dir, list_dirs, list_trash, restore_trash, purge_trash, empty_trash, export_vault, import_folder, search, invite, read_image, read_loose, write_loose, update_check, install_command, update_now, debug_log
+        app_state, net_state, default_dir, invite_name, open_url, note_index, list_vaults, switch_vault, create_vault, join_vault, list_files, open_doc, doc_update, aware_update, create_file, rename_file, delete_file, create_dir, rename_dir, delete_dir, list_dirs, list_trash, restore_trash, purge_trash, empty_trash, export_vault, import_folder, search, invite, read_image, read_loose, write_loose, take_intent, open_uri, update_check, install_command, update_now, debug_log
     ])
     .build(tauri::generate_context!())
     .expect("error building app")
