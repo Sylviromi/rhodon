@@ -36,13 +36,23 @@ const $ = (id) => document.getElementById(id);
 // Every IPC failure is logged and shown once per command; repeats are counted.
 // Callers still get the rejection so they can keep their local fallbacks.
 let toastTimer;
-function showIpcError({ cmd, error, message, suppressed }) {
-  console.error('[ipc]', cmd, error);
+// a short message at the bottom; `action` is an optional [label, fn] button such as Undo
+function toast(message, { error = false, action } = {}) {
   const el = $('toast');
-  el.textContent = suppressed ? `${message} (+${suppressed} more)` : message;
+  el.textContent = message;
+  el.classList.toggle('info', !error);
+  if (action) {
+    const b = Object.assign(document.createElement('button'), { textContent: action[0] });
+    b.onclick = (e) => { e.stopPropagation(); el.hidden = true; action[1](); };
+    el.append(' ', b);
+  }
   el.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { el.hidden = true; }, 8000);
+}
+function showIpcError({ cmd, error, message, suppressed }) {
+  console.error('[ipc]', cmd, error);
+  toast(suppressed ? `${message} (+${suppressed} more)` : message, { error: true });
 }
 const reporter = createReporter(showIpcError);
 const inv = createInvoker((cmd, args) => T.core.invoke(cmd, args), reporter);
@@ -252,7 +262,7 @@ function buildTree() {
 
 const saveOpen = () => localStorage.setItem('open', JSON.stringify([...openFolders]));
 const joinPath = (dir, name) => (dir ? dir + '/' : '') + name;
-const call = async (cmd, args) => { try { await inv(cmd, args); await refreshFiles(); return true; } catch (e) { alert(e); return false; } };
+const call = async (cmd, args) => { try { await inv(cmd, args); await refreshFiles(); return true; } catch { return false; } };
 
 function dragGhost(e, row) {
   const g = row.cloneNode(true);
@@ -368,7 +378,7 @@ async function newFile(prefill = '') {
   if (!p) return;
   const dir = p.split('/').slice(0, -1).join('/');
   if (dir) { openFolders.add(dir + '/'); saveOpen(); }
-  try { const id = await inv('create_file', { path: p }); await refreshFiles(); openFile(id); } catch (e) { alert(e); }
+  try { const id = await inv('create_file', { path: p }); await refreshFiles(); openFile(id); } catch {}
 }
 async function newFolder(parent) {
   const n = await askText(parent ? `New folder in ${parent}` : 'New folder', '');
@@ -745,7 +755,7 @@ $('btn-vaults').onclick = guard(async () => {
     <div class="set-group"><div class="set-row pick" id="v-import">${INTO}<span><b>Import notes from folder</b><small>Add every .md file under a folder</small></span></div><div class="set-row pick" id="v-export">${OUT}<span><b>Export notes to folder</b><small>Write the vault as plain markdown files</small></span></div><div class="set-row pick" id="v-trash">${BIN}<span><b>Trash</b><small>Deleted notes kept on this device</small></span></div></div>`, (close) => {
     document.querySelectorAll('.set-row.pick[data-i]').forEach((b) => b.onclick = async () => {
       const v = vs[b.dataset.i];
-      if (v.missing) { alert('This vault folder is missing. Move it back, or open another vault.'); return; }
+      if (v.missing) { toast('This vault folder is missing. Move it back, or open another vault.', { error: true }); return; }
       if (!v.active) { await drainWrites(); await inv('switch_vault', { path: v.path }); }
       location.reload();
     });
@@ -756,13 +766,13 @@ $('btn-vaults').onclick = guard(async () => {
       const r = await inv('import_folder', { path: d });
       await refreshFiles();
       const folders = r.folders ? ` and ${r.folders} folder${r.folders === 1 ? '' : 's'}` : '';
-      alert(`Imported ${r.imported} note${r.imported === 1 ? '' : 's'}${folders}${r.skipped ? `, skipped ${r.skipped}` : ''}.`);
+      toast(`Imported ${r.imported} note${r.imported === 1 ? '' : 's'}${folders}${r.skipped ? `, skipped ${r.skipped}` : ''}.`);
     });
     $('v-export').onclick = guard(async () => {
       const d = await T.dialog.open({ directory: true });
       if (!d) return;
       const r = await inv('export_vault', { path: d });
-      alert(`Exported ${r.notes} note${r.notes === 1 ? '' : 's'} and ${r.folders} folder${r.folders === 1 ? '' : 's'} to ${d}.`);
+      toast(`Exported ${r.notes} note${r.notes === 1 ? '' : 's'} and ${r.folders} folder${r.folders === 1 ? '' : 's'} to ${d}.`);
     });
     $('v-trash').onclick = () => showTrash();
     wireVaultForm();
