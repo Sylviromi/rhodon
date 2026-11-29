@@ -164,6 +164,7 @@ const applyTheme = (name, auto = settings.theme === 'system' || !themes[settings
   for (const [k, v] of Object.entries(vars)) st.setProperty(k, v);
   document.documentElement.dataset.on = onDark ? 'dark' : 'light';
   setTheme(isDark ? 'dark' : 'light');
+  if (mobile) T.core.invoke('set_bars', { color: vars['--panel'], dark: isDark }).catch(() => {});
 };
 dark.onchange = () => { applyTheme(); renderTree(); };
 applyTheme();

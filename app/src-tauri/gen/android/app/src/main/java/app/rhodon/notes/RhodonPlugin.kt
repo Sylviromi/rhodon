@@ -2,10 +2,12 @@ package app.rhodon.notes
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.webkit.WebView
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowInsetsControllerCompat
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
@@ -17,6 +19,12 @@ import java.io.File
 @InvokeArg
 class PathArgs {
   lateinit var path: String
+}
+
+@InvokeArg
+class BarArgs {
+  lateinit var color: String
+  var dark: Boolean = false
 }
 
 @InvokeArg
@@ -77,6 +85,20 @@ class RhodonPlugin(private val activity: Activity) : Plugin(activity) {
     } catch (e: Exception) {
       invoke.reject(e.message ?: "the app that shared this file does not allow saving")
     }
+  }
+
+  // Paint the area behind the status and navigation bars in the theme's colour, with readable icons.
+  @Command
+  fun setBars(invoke: Invoke) {
+    val args = invoke.parseArgs(BarArgs::class.java)
+    activity.runOnUiThread {
+      activity.window.decorView.setBackgroundColor(Color.parseColor(args.color))
+      WindowInsetsControllerCompat(activity.window, activity.window.decorView).apply {
+        isAppearanceLightStatusBars = !args.dark
+        isAppearanceLightNavigationBars = !args.dark
+      }
+    }
+    invoke.resolve()
   }
 
   // Hands a downloaded APK to Android's package installer, which asks the user to confirm.

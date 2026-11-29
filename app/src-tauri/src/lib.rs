@@ -185,6 +185,17 @@ fn take_intent(app: AppHandle) -> R<serde_json::Value> {
     }
 }
 
+// match Android's status and navigation bars to the theme (phones only)
+#[tauri::command]
+fn set_bars(app: AppHandle, color: String, dark: bool) -> R<()> {
+    #[cfg(mobile)]
+    if color.len() == 7 && color.starts_with('#') {
+        app.state::<Android>().0.run_mobile_plugin::<serde_json::Value>("setBars", json!({ "color": color, "dark": dark })).map_err(e)?;
+    }
+    let _ = (app, color, dark);
+    Ok(())
+}
+
 // route a content:// file from another app like a double-clicked file on desktop: app_state opens it in the loose editor
 #[tauri::command]
 fn open_uri(st: State<'_, AppState>, uri: String) -> R<()> {
@@ -751,7 +762,7 @@ pub fn run() {
     .plugin(tauri_plugin_opener::init())
     .manage(AppState::default())
     .invoke_handler(tauri::generate_handler![
-        app_state, net_state, default_dir, invite_name, open_url, note_index, list_vaults, switch_vault, create_vault, join_vault, list_files, open_doc, doc_update, aware_update, create_file, rename_file, delete_file, create_dir, rename_dir, delete_dir, list_dirs, list_trash, restore_trash, purge_trash, empty_trash, export_vault, import_folder, search, invite, read_image, read_loose, write_loose, take_intent, open_uri, update_check, install_command, update_now, debug_log
+        app_state, net_state, default_dir, invite_name, open_url, note_index, list_vaults, switch_vault, create_vault, join_vault, list_files, open_doc, doc_update, aware_update, create_file, rename_file, delete_file, create_dir, rename_dir, delete_dir, list_dirs, list_trash, restore_trash, purge_trash, empty_trash, export_vault, import_folder, search, invite, read_image, read_loose, write_loose, take_intent, open_uri, set_bars, update_check, install_command, update_now, debug_log
     ])
     .build(tauri::generate_context!())
     .expect("error building app")
