@@ -93,6 +93,7 @@ body.welcome #btn-preview, body.welcome #btn-split { display:none; }
 main.split { flex-direction:row; gap:1px; background:var(--line); }
 main.split > * { flex:1 1 0; min-width:0; background:var(--bg); }
 body.loose #side, body.loose #resizer { display:none; }
+body.loose #fmtbar [data-cmd=image] { display:none; }
 body:not(.loose) #btn-to-vaults { display:none; }
 @keyframes net-pulse { 50% { opacity:.45; } }
 .cm-editor { height:100%; background:var(--bg); color:var(--fg); }

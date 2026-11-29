@@ -177,20 +177,31 @@ fn collect_dirs(root: &Path, dir: &Path, out: &mut Vec<String>) -> Result<()> {
     Ok(())
 }
 
-fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, String>) -> Result<()> {
+/// Largest image that syncs: a sealed update must fit in one 16 MB websocket message.
+pub const ATTACHMENT_LIMIT: u64 = 8 * 1024 * 1024;
+
+/// Images sync next to notes as attachments; everything else in the folder stays local.
+pub fn is_image(path: &str) -> bool {
+    let ext = path.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "avif")
+}
+
+fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, String>, imgs: &mut HashSet<String>) -> Result<()> {
     for e in std::fs::read_dir(dir)? {
         let e = e?;
         if e.file_name().to_string_lossy().starts_with('.') {
             continue;
         }
         let p = e.path();
+        let rel = || Ok::<_, anyhow::Error>(p.strip_prefix(root)?.to_string_lossy().replace('\\', "/"));
         if e.file_type()?.is_dir() {
-            walk(root, &p, out)?;
+            walk(root, &p, out, imgs)?;
         } else if p.extension().is_some_and(|x| x == "md") {
-            let rel = p.strip_prefix(root)?.to_string_lossy().replace('\\', "/");
             if let Ok(s) = std::fs::read_to_string(&p) {
-                out.insert(rel, s);
+                out.insert(rel()?, s);
             }
+        } else if is_image(&rel()?) {
+            imgs.insert(rel()?);
         }
     }
     Ok(())
@@ -616,6 +627,12 @@ impl Vault {
             write_atomic(&full, self.text(&id).as_bytes())?;
             report.notes += 1;
         }
+        for (id, path) in self.attachments() {
+            let bytes = self.blob(&id);
+            if safe_path(&path) && !bytes.is_empty() {
+                write_atomic(&target.join(&path), &bytes)?;
+            }
+        }
         Ok(report)
     }
 
@@ -821,9 +838,66 @@ impl Vault {
         s
     }
 
+    /// Bytes of an attachment; empty until its doc has arrived.
+    pub fn blob(&mut self, id: &str) -> Vec<u8> {
+        let d = self.doc(id);
+        let m = d.get_or_insert_map("b");
+        let txn = d.transact();
+        match m.get(&txn, "data") {
+            Some(Out::Any(Any::Buffer(b))) => b.to_vec(),
+            _ => vec![],
+        }
+    }
+
+    /// Whether a doc holds image bytes rather than note text; known before its manifest entry arrives.
+    pub fn is_blob(&mut self, id: &str) -> bool {
+        let d = self.doc(id);
+        let m = d.get_or_insert_map("b");
+        let has = m.contains_key(&d.transact(), "data");
+        has
+    }
+
+    fn set_blob(&mut self, id: &str, bytes: &[u8]) -> Result<()> {
+        let d = self.doc(id);
+        let m = d.get_or_insert_map("b");
+        m.insert(&mut d.transact_mut(), "data", Any::Buffer(bytes.into()));
+        self.save_doc(id)
+    }
+
+    /// Add image bytes to the vault as `path` (renamed if taken). Returns the path used.
+    pub fn add_attachment(&mut self, path: &str, bytes: &[u8]) -> Result<String> {
+        if !safe_path(path) || !is_image(path) || bytes.len() as u64 > ATTACHMENT_LIMIT {
+            bail!("not an image path, or larger than 8 MB");
+        }
+        let taken = |v: &mut Self, p: &str| v.attachments().values().any(|x| x == p) || v.dir.join(p).exists();
+        let (stem, ext) = path.rsplit_once('.').unwrap();
+        let mut path = path.to_string();
+        for n in 2.. {
+            if !taken(self, &path) {
+                break;
+            }
+            path = format!("{stem}-{n}.{ext}");
+        }
+        let id = rand_hex(8);
+        self.set_blob(&id, bytes)?;
+        self.manifest_set(&id, Some(&path))?;
+        self.write_disk()?;
+        Ok(path)
+    }
+
+    /// Notes: id -> path.
     pub fn entries(&mut self) -> BTreeMap<String, String> {
+        self.manifest_map("files")
+    }
+
+    /// Images: id -> path. Kept apart from notes so search, the tree and export of notes never see bytes.
+    pub fn attachments(&mut self) -> BTreeMap<String, String> {
+        self.manifest_map("atts")
+    }
+
+    fn manifest_map(&mut self, name: &str) -> BTreeMap<String, String> {
         let d = self.doc(MANIFEST);
-        let m = d.get_or_insert_map("files");
+        let m = d.get_or_insert_map(name);
         let txn = d.transact();
         m.iter(&txn)
             .filter_map(|(k, v)| match v {
@@ -835,15 +909,17 @@ impl Vault {
 
     fn manifest_set(&mut self, id: &str, path: Option<&str>) -> Result<()> {
         let d = self.doc(MANIFEST);
-        let m = d.get_or_insert_map("files");
+        let (files, atts) = (d.get_or_insert_map("files"), d.get_or_insert_map("atts"));
         {
             let mut txn = d.transact_mut();
             match path {
                 Some(p) => {
+                    let m = if is_image(p) { &atts } else { &files };
                     m.insert(&mut txn, id.to_string(), p.to_string());
                 }
                 None => {
-                    m.remove(&mut txn, id);
+                    files.remove(&mut txn, id);
+                    atts.remove(&mut txn, id);
                 }
             }
         }
@@ -860,13 +936,15 @@ impl Vault {
 
     fn scan_disk_locked(&mut self) -> Result<Vec<String>> {
         self.flush()?;
-        let mut disk = BTreeMap::new();
-        walk(&self.dir, &self.dir, &mut disk)?;
+        let (mut disk, mut imgs) = (BTreeMap::new(), HashSet::new());
+        walk(&self.dir, &self.dir, &mut disk, &mut imgs)?;
         let entries = self.entries();
+        let atts = self.attachments();
         let mut by_path: HashMap<String, String> = entries.iter().map(|(i, p)| (p.clone(), i.clone())).collect();
         let mut changed = vec![];
         for (id, path) in self.meta.synced.clone() {
-            if entries.get(&id) == Some(&path) && !disk.contains_key(&path) {
+            let gone = (entries.get(&id) == Some(&path) && !disk.contains_key(&path)) || (atts.get(&id) == Some(&path) && !imgs.contains(&path));
+            if gone {
                 self.manifest_set(&id, None)?;
                 by_path.remove(&path);
                 self.meta.synced.remove(&id);
@@ -896,6 +974,23 @@ impl Vault {
                 }
             }
         }
+        // shortcut: an image already in the vault never changes; editing one in place on disk does not sync,
+        // compare size and mtime against meta if people start editing images inside the vault
+        let known: HashSet<String> = atts.into_values().collect();
+        for path in imgs {
+            if !safe_path(&path) || known.contains(&path) {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(self.dir.join(&path)) else { continue };
+            if bytes.len() as u64 > ATTACHMENT_LIMIT {
+                continue;
+            }
+            let id = rand_hex(8);
+            self.set_blob(&id, &bytes)?;
+            self.manifest_set(&id, Some(&path))?;
+            self.meta.synced.insert(id, path.clone());
+            changed.push(path);
+        }
         self.save_meta()?;
         Ok(changed)
     }
@@ -910,6 +1005,7 @@ impl Vault {
 
     fn write_disk_locked(&mut self) -> Result<()> {
         let mut entries = self.entries();
+        entries.extend(self.attachments());
         let dirs = self.dirs();
         for d in dirs.iter().filter(|d| safe_path(d)) {
             std::fs::create_dir_all(self.dir.join(d))?;
@@ -939,9 +1035,21 @@ impl Vault {
                 continue;
             }
             let full = self.dir.join(path);
-            let text = self.text(id);
-            if std::fs::read_to_string(&full).ok().as_deref() != Some(text.as_str()) {
-                write_atomic(&full, text.as_bytes())?;
+            if is_image(path) {
+                if self.meta.synced.get(id) == Some(path) && full.exists() {
+                    continue;
+                }
+                let bytes = self.blob(id);
+                // the manifest can arrive before the image itself
+                if bytes.is_empty() {
+                    continue;
+                }
+                write_atomic(&full, &bytes)?;
+            } else {
+                let text = self.text(id);
+                if std::fs::read_to_string(&full).ok().as_deref() != Some(text.as_str()) {
+                    write_atomic(&full, text.as_bytes())?;
+                }
             }
             self.meta.synced.insert(id.clone(), path.clone());
         }
@@ -1157,6 +1265,40 @@ mod tests {
             let s = a.full_state(&id);
             b.apply(&id, &s).unwrap();
         }
+    }
+
+    #[test]
+    fn images_sync_between_vaults_and_large_ones_stay_put() {
+        let base = std::env::temp_dir().join(format!("rhodon-img-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (da, db) = (base.join("a"), base.join("b"));
+        let mut a = Vault::create(&da, None, None).unwrap();
+        let mut b = Vault::join(&db, &a.invite().unwrap()).unwrap();
+        let png = b"\x89PNG\r\n\x1a\nfake".to_vec();
+        std::fs::create_dir_all(da.join("pics")).unwrap();
+        std::fs::write(da.join("pics/cat.png"), &png).unwrap();
+        a.scan_disk().unwrap();
+        assert!(a.entries().is_empty(), "images are not notes");
+        // the manifest alone must not leave an empty file behind
+        b.apply(MANIFEST, &a.full_state(MANIFEST)).unwrap();
+        b.write_disk().unwrap();
+        assert!(!db.join("pics/cat.png").exists());
+        exchange(&mut a, &mut b);
+        b.write_disk().unwrap();
+        assert_eq!(std::fs::read(db.join("pics/cat.png")).unwrap(), png);
+        assert_eq!(b.add_attachment("pics/cat.png", &png).unwrap(), "pics/cat-2.png");
+        // an image grown past the limit is left alone, not treated as deleted
+        std::fs::write(da.join("pics/cat.png"), vec![0u8; ATTACHMENT_LIMIT as usize + 1]).unwrap();
+        a.scan_disk().unwrap();
+        a.write_disk().unwrap();
+        assert!(a.attachments().values().any(|p| p == "pics/cat.png"));
+        assert!(da.join("pics/cat.png").exists());
+        std::fs::remove_file(da.join("pics/cat.png")).unwrap();
+        a.scan_disk().unwrap();
+        exchange(&mut a, &mut b);
+        b.write_disk().unwrap();
+        assert!(!db.join("pics/cat.png").exists() && db.join("pics/cat-2.png").exists());
+        std::fs::remove_dir_all(&base).ok();
     }
 
     #[test]

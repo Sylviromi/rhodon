@@ -572,6 +572,7 @@ const emptyPane = (msg) => msg ? `<div class="md"><p class="muted" style="paddin
 const SHORTCUTS = [['Ctrl+P', 'Open a note'], ['Ctrl+N', 'New note'], ['Ctrl+Shift+F', 'Search all notes']];
 const emptyState = (msg) => mobile ? `<div class="empty"><p>${esc(msg || 'Open the menu to pick a note')}</p></div>` : `<div class="empty">${msg ? `<p>${esc(msg)}</p>` : ''}<dl>${SHORTCUTS.map(([k, d]) => `<dt><kbd>${k}</kbd></dt><dd>${d}</dd>`).join('')}</dl></div>`;
 const imageCache = new Map();
+let imgTimer;
 async function loadPreviewImage(img) {
   const path = img.dataset.localSrc;
   try {
@@ -657,10 +658,42 @@ const editorExtensions = (undoKeys, vaultExts, onChange) => [
   EditorView.updateListener.of((u) => { if (u.docChanged) { renderCount(u.state.doc); renderPreview(u.state.doc); onChange?.(); } }),
 ];
 
+// images pasted, dropped or picked become synced vault attachments, linked at the cursor
+async function insertImages(view, files) {
+  for (const f of files) {
+    if (f.size > 8 * 1024 * 1024) { toast(`${f.name || 'Image'} is larger than 8 MB`, { error: true }); continue; }
+    const path = await inv('save_attachment', { name: f.name || 'image', data: toB64(new Uint8Array(await f.arrayBuffer())) }).catch(() => null);
+    if (!path || !view.dom.isConnected) continue;
+    const { from, to } = view.state.selection.main;
+    // a blank line first, or markdown folds the image into the list item or paragraph above
+    const doc = view.state.doc, line = doc.lineAt(from);
+    const gap = from > line.from ? '\n\n' : line.number > 1 && doc.line(line.number - 1).text.trim() ? '\n' : '';
+    const insert = `${gap}![](${path})`;
+    view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length }, scrollIntoView: true, userEvent: 'input' });
+  }
+}
+const imagesOf = (list) => [...(list || [])].filter((f) => f.type.startsWith('image/'));
+const imageDrop = EditorView.domEventHandlers({
+  paste(e, view) { const f = imagesOf(e.clipboardData?.files); if (!f.length) return false; e.preventDefault(); insertImages(view, f); return true; },
+  drop(e, view) {
+    const f = imagesOf(e.dataTransfer?.files); if (!f.length) return false;
+    e.preventDefault();
+    const at = view.posAtCoords({ x: e.clientX, y: e.clientY });
+    if (at != null) view.dispatch({ selection: { anchor: at } });
+    insertImages(view, f); return true;
+  },
+});
+function pickImage(view) {
+  const input = document.createElement('input');
+  input.type = 'file'; input.accept = 'image/*';
+  input.onchange = () => insertImages(view, imagesOf(input.files));
+  input.click();
+}
+
 // phone formatting bar: shown above the keyboard while the editor has focus
 const yRun = (key) => yUndoManagerKeymap.find((k) => k.key === key).run;
 const FORMAT = {
-  task: toggleTaskLine, heading: cycleHeading, bold: wrapWith('**'), italic: wrapWith('_'), bullet: toggleBullet, link: wrapWith('[[', ']]'),
+  task: toggleTaskLine, heading: cycleHeading, bold: wrapWith('**'), italic: wrapWith('_'), bullet: toggleBullet, link: wrapWith('[[', ']]'), image: pickImage,
   // vault notes undo through Yjs, loose files through CodeMirror's history
   undo: (v) => (cur?.id ? yRun('Mod-z') : undo)(v), redo: (v) => (cur?.id ? yRun('Mod-y') : redo)(v),
 };
@@ -744,7 +777,7 @@ async function openFile(id) {
     state: EditorState.create({
       doc: ytext.toString(),
       extensions: [
-        ...editorExtensions(yUndoManagerKeymap, [autocompletion({ override: [wikiComplete] }), wikiPlugin, wikiClick, tagPlugin, tagClick]),
+        ...editorExtensions(yUndoManagerKeymap, [autocompletion({ override: [wikiComplete] }), wikiPlugin, wikiClick, tagPlugin, tagClick, imageDrop]),
         yCollab(ytext, awareness, { undoManager: undo }),
       ],
     }),
@@ -1161,6 +1194,8 @@ async function listen() {
       presenceSeen.set(doc, Date.now());
       applyAwarenessUpdate(a, fromB64(update), 'remote');
     }),
+    // a synced image was written to disk: show it in the preview; disk writes trail the event by a tick
+    attachment: onEvent('attachment', () => { clearTimeout(imgTimer); imgTimer = setTimeout(() => renderPreview(), 600); }),
     net: onEvent('net', (e) => {
       netState = { online: e.payload.state === 'online', msg: e.payload.msg || '' };
       renderNet();

@@ -63,8 +63,13 @@ async fn start(app: &AppHandle, st: &AppState, mut vault: Vault) -> R<()> {
 
     let mut tasks = vec![];
     let a = app.clone();
+    let ev = v.clone();
     tasks.push(tauri::async_runtime::spawn(async move {
         while let Some((id, u)) = changes.recv().await {
+            if ev.lock().await.is_blob(&id) {
+                let _ = a.emit("attachment", ());
+                continue;
+            }
             let _ = a.emit("doc-update", json!({ "id": id, "update": B64.encode(u) }));
         }
     }));
@@ -679,6 +684,29 @@ async fn aware_update(st: State<'_, AppState>, doc: String, update: String) -> R
     .await
 }
 
+/// Store a pasted or picked image under attachments/ so it syncs with the vault. Returns its vault path.
+#[tauri::command]
+async fn save_attachment(st: State<'_, AppState>, name: String, data: String) -> R<String> {
+    let bytes = B64.decode(data).map_err(e)?;
+    let ext = match image_magic_mime(&bytes).ok_or("not a supported image")? {
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        _ => "avif",
+    };
+    // markdown links break on spaces and brackets, so keep names to plain characters
+    let stem: String = Path::new(&name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+        .chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).take(60).collect();
+    let stem = if stem.trim_matches('-').is_empty() { "image".into() } else { stem };
+    with_vault(&st, |v, c| {
+        let path = v.add_attachment(&format!("attachments/{stem}.{ext}"), &bytes)?;
+        let _ = c.send(Cmd::Poke);
+        Ok(path)
+    })
+    .await
+}
+
 #[tauri::command]
 async fn create_file(st: State<'_, AppState>, path: String) -> R<String> {
     with_vault(&st, |v, c| {
@@ -875,7 +903,7 @@ pub fn run() {
     .plugin(tauri_plugin_opener::init())
     .manage(AppState::default())
     .invoke_handler(tauri::generate_handler![
-        app_state, net_state, default_dir, invite_name, open_url, note_index, list_vaults, switch_vault, create_vault, join_vault, list_files, open_doc, doc_update, aware_update, create_file, rename_file, delete_file, create_dir, rename_dir, delete_dir, list_dirs, list_trash, restore_trash, purge_trash, empty_trash, export_vault, import_folder, search, backlinks, invite, read_image, read_loose, write_loose, take_intent, open_uri, set_bars, lock_state, set_lock, set_lock_biometric, check_pin, unlock_biometric, update_check, install_command, update_now, debug_log
+        app_state, net_state, default_dir, invite_name, open_url, note_index, list_vaults, switch_vault, create_vault, join_vault, list_files, open_doc, save_attachment, doc_update, aware_update, create_file, rename_file, delete_file, create_dir, rename_dir, delete_dir, list_dirs, list_trash, restore_trash, purge_trash, empty_trash, export_vault, import_folder, search, backlinks, invite, read_image, read_loose, write_loose, take_intent, open_uri, set_bars, lock_state, set_lock, set_lock_biometric, check_pin, unlock_biometric, update_check, install_command, update_now, debug_log
     ])
     .build(tauri::generate_context!())
     .expect("error building app")

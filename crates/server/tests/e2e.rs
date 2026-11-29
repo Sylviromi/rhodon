@@ -118,3 +118,33 @@ async fn serves_only_the_android_release_files() {
         assert!(r.starts_with("HTTP/1.1 404") && !r.contains("nope"), "{bad}: {r}");
     }
 }
+
+#[tokio::test]
+async fn images_sync_encrypted_and_survive_compaction() {
+    let (url, srv) = start().await;
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    // near the size limit, so a sealed update still has to fit in one websocket message
+    let mut img: Vec<u8> = (0..7 * 1024 * 1024).map(|_| rand::random::<u8>()).collect();
+    img[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
+    img[100..116].copy_from_slice(b"PLAINTEXT-MARKER");
+    fs::create_dir_all(a.path().join("attachments")).unwrap();
+    fs::write(a.path().join("attachments/photo.png"), &img).unwrap();
+    let va = Vault::create(a.path(), Some(url), None).unwrap().shared();
+    once(&va).await;
+    let vb = Vault::join(b.path(), &va.lock().await.invite().unwrap()).unwrap().shared();
+    once(&vb).await;
+    assert!(fs::read(b.path().join("attachments/photo.png")).unwrap() == img);
+
+    sync(&va, Mode::Compact, &|_| {}).await.unwrap();
+    let c = tempfile::tempdir().unwrap();
+    let vc = Vault::join(c.path(), &va.lock().await.invite().unwrap()).unwrap().shared();
+    once(&vc).await;
+    assert!(fs::read(c.path().join("attachments/photo.png")).unwrap() == img);
+
+    for e in fs::read_dir(srv.path()).unwrap() {
+        let bytes = fs::read(e.unwrap().path()).unwrap();
+        for needle in ["PLAINTEXT-MARKER", "photo", "attachments"] {
+            assert!(!bytes.windows(needle.len()).any(|w| w == needle.as_bytes()), "server leaked {needle}");
+        }
+    }
+}
