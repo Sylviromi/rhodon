@@ -283,7 +283,8 @@ body.mobile .set-head h3 { font-size:18px; }
 body.mobile .set-row { padding:12px 14px; }
 body.mobile .set-row:not(.pick):not(:has(> .switch)):not(:has(> button)) { flex-direction:column; align-items:stretch; gap:10px; }
 body.mobile .set-row input:not(.switch) { width:100%; }
-body.mobile .seg { justify-content:flex-start; }
+body.mobile .set-row .seg { flex-wrap:nowrap; }
+body.mobile .set-row .seg button { flex:1 1 auto; display:flex; justify-content:center; align-items:center; white-space:nowrap; padding:6px 8px; }
 body.mobile #s-cur .tp-item { width:100%; }
 body.mobile .tp-grid { grid-template-columns:1fr; }
 body.mobile .tp-bar { flex-wrap:wrap; }
