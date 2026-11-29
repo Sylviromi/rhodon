@@ -7,7 +7,7 @@ async fn start() -> (String, tempfile::TempDir) {
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ws://{}", l.local_addr().unwrap());
     let conn = rhodon_server::open_db(db.to_str().unwrap()).unwrap();
-    tokio::spawn(rhodon_server::serve(l, conn, None));
+    tokio::spawn(rhodon_server::serve(l, conn, None, None));
     (url, tmp)
 }
 
@@ -87,4 +87,34 @@ async fn solo_vault_works_offline_without_a_server() {
     drop(v);
     let mut v = Vault::open(a.path()).unwrap();
     assert_eq!(v.entries().len(), 1);
+}
+
+async fn http_get(addr: std::net::SocketAddr, path: &str) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
+    s.write_all(format!("GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).await.unwrap();
+    out
+}
+
+#[tokio::test]
+async fn serves_only_the_android_release_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path().join("app");
+    fs::create_dir_all(&app).unwrap();
+    fs::write(app.join("latest.json"), r#"{"commit":"abc"}"#).unwrap();
+    fs::write(tmp.path().join("secret.txt"), "nope").unwrap();
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    let conn = rhodon_server::open_db(tmp.path().join("s.db").to_str().unwrap()).unwrap();
+    tokio::spawn(rhodon_server::serve(l, conn, None, Some(app)));
+
+    let ok = http_get(addr, "/app/latest.json").await;
+    assert!(ok.starts_with("HTTP/1.1 200") && ok.ends_with(r#"{"commit":"abc"}"#), "{ok}");
+    assert!(http_get(addr, "/app/rhodon.apk").await.starts_with("HTTP/1.1 404"));
+    for bad in ["/app/../secret.txt", "/app/%2e%2e/secret.txt", "/app/secret.txt", "/secret.txt"] {
+        let r = http_get(addr, bad).await;
+        assert!(r.starts_with("HTTP/1.1 404") && !r.contains("nope"), "{bad}: {r}");
+    }
 }

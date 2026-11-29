@@ -1,6 +1,6 @@
 use anyhow::{bail, Result};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::{extract::State, response::Response, routing::get, Router};
+use axum::{extract::State, response::{IntoResponse, Response}, routing::get, Router};
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use rhodon_proto::{auth_msg, C2S, S2C};
@@ -34,9 +34,25 @@ pub fn open_db(path: &str) -> Result<Connection> {
     Ok(c)
 }
 
-pub async fn serve(listener: tokio::net::TcpListener, db: Connection, create_secret: Option<String>) -> Result<()> {
+/// `app_dir` holds the Android release (latest.json, rhodon.apk) that phones update from.
+pub async fn serve(listener: tokio::net::TcpListener, db: Connection, create_secret: Option<String>, app_dir: Option<std::path::PathBuf>) -> Result<()> {
     let app = Arc::new(App { create_secret, db: Mutex::new(db), hubs: Mutex::new(HashMap::new()) });
-    let router = Router::new().route("/ws", get(upgrade)).with_state(app);
+    let mut router = Router::new().route("/ws", get(upgrade)).with_state(app);
+    if let Some(dir) = app_dir {
+        // fixed names only, so no request can reach any other file
+        for (name, mime) in [("latest.json", "application/json"), ("rhodon.apk", "application/vnd.android.package-archive")] {
+            let path = dir.join(name);
+            router = router.route(
+                &format!("/app/{name}"),
+                get(move || async move {
+                    match tokio::fs::read(&path).await {
+                        Ok(bytes) => ([(axum::http::header::CONTENT_TYPE, mime), (axum::http::header::CACHE_CONTROL, "no-cache")], bytes).into_response(),
+                        Err(_) => axum::http::StatusCode::NOT_FOUND.into_response(),
+                    }
+                }),
+            );
+        }
+    }
     axum::serve(listener, router).await?;
     Ok(())
 }

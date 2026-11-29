@@ -15,5 +15,6 @@ async fn main() -> Result<()> {
     let listener = tokio::net::TcpListener::bind(&bind).await?;
     eprintln!("rhodon-server on ws://{bind}/ws, db {db}");
     let secret = std::env::var("RHODON_CREATE_SECRET").ok().or_else(|| args.iter().position(|a| a == "--create-secret").and_then(|i| args.get(i + 1)).cloned());
-    rhodon_server::serve(listener, rhodon_server::open_db(&db)?, secret).await
+    let app_dir = args.iter().position(|a| a == "--app-dir").and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from);
+    rhodon_server::serve(listener, rhodon_server::open_db(&db)?, secret, app_dir).await
 }
