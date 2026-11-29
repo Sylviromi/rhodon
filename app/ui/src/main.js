@@ -106,6 +106,7 @@ localStorage.setItem('color', me.color);
 
 let files = [];
 let cur = null;
+let lastKey = 'last';
 let noteIndex = [];
 let noteIndexAt = 0;
 
@@ -608,6 +609,7 @@ async function openFile(id) {
   awareness.setLocalStateField('user', { name: me.name, color: me.color, icon: settings.avatar, colorLight: me.color + '44' });
   const mine = { id, path: f.path, ydoc, awareness, view: null };
   cur = mine;
+  localStorage.setItem(lastKey, id);
   $('title').textContent = f.path; renderTree();
   ydoc.on('update', (u, origin) => { if (origin !== 'remote') fire('doc_update', { id, update: toB64(u) }); });
   awareness.on('update', ({ added, updated, removed }, origin) => {
@@ -964,6 +966,7 @@ async function showApp() {
   document.body.classList.remove('welcome');
   $('welcome').hidden = true; $('app').hidden = false;
   const info = await inv('app_state');
+  lastKey = 'last:' + info.vault.id;
   if (!info.vault.server) { netState = { online: false, msg: 'local only' }; renderNet(); }
   await listen();
   try { await refreshFiles(); } catch { /* reported by inv; the tree stays empty */ }
@@ -983,7 +986,8 @@ async function showApp() {
     if (st.open?.loose) await showLoose(st.open.loose);
     else if (st.vault) {
       await showApp();
-      const f = st.open?.note && files.find((x) => x.path === st.open.note);
+      // the double-clicked note, else the one open when the app last closed
+      const f = files.find((x) => x.path === st.open?.note) || files.find((x) => x.id === localStorage.getItem(lastKey));
       if (f) openFile(f.id);
     } else await showWelcome(st.error);
   } catch (error) { showFatal(error); }
