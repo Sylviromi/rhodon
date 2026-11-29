@@ -165,9 +165,9 @@ function modal(html, onMount) {
   onMount?.(close);
   return close;
 }
-const askText = (title, value = '') => new Promise((res) => {
+const askText = (title, value = '', sel = [value.length, value.length]) => new Promise((res) => {
   modal(`<h3>${esc(title)}</h3><input id="ask" value="${esc(value)}"><div class="row" style="margin-top:12px;justify-content:flex-end"><button id="ask-no">Cancel</button><button id="ask-ok" class="primary">OK</button></div>`, (close) => {
-    const i = $('ask'); i.focus(); i.setSelectionRange(i.value.length, i.value.length);
+    const i = $('ask'); i.focus(); i.setSelectionRange(...sel);
     const done = (v) => { close(); res(v); };
     $('ask-ok').onclick = () => done(i.value.trim() || null);
     $('ask-no').onclick = () => done(null);
@@ -345,7 +345,7 @@ function ctxMenu(e, target) {
   e.preventDefault(); e.stopPropagation();
   const dir = target.dir ?? '';
   const items = [];
-  if (target.dir !== undefined || !target.file) items.push(['New note here', () => newFile(dir ? dir + '/' : '')], ['New folder here', () => newFolder(dir)]);
+  if (target.dir !== undefined || !target.file) items.push(['New note here', () => newFile(dir)], ['New folder here', () => newFolder(dir)]);
   if (target.dir !== undefined) items.push(['Rename / move', () => renameDir(dir)], ['Delete folder', () => deleteDir(dir)]);
   if (target.file) items.push(['Rename / move', () => renameFile(target.file)], ['Delete', () => deleteFile(target.file)]);
   const m = $('ctx'); m.innerHTML = '';
@@ -375,13 +375,21 @@ async function refreshFiles() {
   refreshIndex(true);
 }
 
-async function newFile(prefill = '') {
-  const p = await askText('New note (path, e.g. projects/idea)', prefill);
-  if (!p) return;
-  const dir = p.split('/').slice(0, -1).join('/');
+// a new note lands next to the open one, named Untitled until renamed from the title bar
+async function newFile(dir = cur?.path.includes('/') ? cur.path.slice(0, cur.path.lastIndexOf('/')) : '') {
+  const taken = new Set(files.map((f) => f.path));
+  let p;
+  for (let n = 1; taken.has(p = joinPath(dir, n === 1 ? 'Untitled.md' : `Untitled ${n}.md`)); n++);
   if (dir) { openFolders.add(dir + '/'); saveOpen(); }
-  try { const id = await inv('create_file', { path: p }); await refreshFiles(); openFile(id); } catch {}
+  try {
+    const id = await inv('create_file', { path: p });
+    await refreshFiles();
+    await openFile(id);
+    toast(`Created ${baseName(p)}`, { action: ['Rename', () => renameCurrent()] });
+  } catch {}
 }
+const renameCurrent = () => { const f = cur && files.find((x) => x.id === cur.id); if (f) renameFile(f); };
+$('title').onclick = renameCurrent;
 async function newFolder(parent) {
   const n = await askText(parent ? `New folder in ${parent}` : 'New folder', '');
   if (!n) return;
@@ -389,7 +397,8 @@ async function newFolder(parent) {
   await call('create_dir', { path: joinPath(parent, n.replace(/^\/+|\/+$/g, '')) });
 }
 async function renameFile(f) {
-  const p = await askText('Rename / move', f.path);
+  // select just the name, so typing replaces it and keeps the folder and extension
+  const p = await askText('Rename / move', f.path, [f.path.lastIndexOf('/') + 1, f.path.length - (f.path.endsWith('.md') ? 3 : 0)]);
   if (!p || p === f.path) return;
   await call('rename_file', { id: f.id, path: p.endsWith('.md') ? p : p + '.md' });
 }

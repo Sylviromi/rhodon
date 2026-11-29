@@ -26,7 +26,8 @@ h1 { margin:0 0 4px; }
 #titlebar { flex:none; height:38px; display:flex; align-items:center; gap:10px; padding:0 0 0 14px; border-bottom:1px solid var(--line); background:var(--panel); user-select:none; }
 #titlebar .brand { display:flex; align-items:center; gap:8px; font-weight:600; letter-spacing:.2px; color:var(--fg); white-space:nowrap; }
 #titlebar .brand::before { content:""; width:8px; height:8px; border-radius:2px; background:var(--accent); }
-#titlebar #title { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#titlebar #title { flex:0 1 auto; margin-right:auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+body:not(.loose) #titlebar #title:hover { color:var(--fg); cursor:pointer; }
 #titlebar #count { font-size:12px; white-space:nowrap; }
 #btn-preview { margin-left:2px; }
 #btn-update { display:inline-flex; align-items:center; gap:5px; font-size:12px; padding:2px 8px 2px 6px; border-radius:999px; background:var(--hover); color:var(--accent); white-space:nowrap; }
