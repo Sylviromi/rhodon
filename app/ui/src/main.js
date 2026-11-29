@@ -5,7 +5,7 @@ import { EditorState, Compartment } from '@codemirror/state';
 import { markdownSupport } from './markdown-support.js';
 import { syntaxHighlighting, HighlightStyle } from '@codemirror/language';
 import { tags as t } from '@lezer/highlight';
-import { defaultKeymap, indentWithTab } from '@codemirror/commands';
+import { defaultKeymap, indentWithTab, history, historyKeymap } from '@codemirror/commands';
 import { yCollab, yUndoManagerKeymap } from 'y-codemirror.next';
 import { taskPlugin, taskKeymap, taskInfo } from './tasks.js';
 import { inCodeAt } from './markdown-syntax.js';
@@ -69,7 +69,10 @@ const winCall = (name) => (...args) => {
 };
 $('win-min').onclick = winCall('minimize');
 $('win-max').onclick = winCall('toggleMaximize');
-$('win-close').onclick = winCall('close');
+$('win-close').onclick = async () => {
+  try { await cur?.save?.(); } catch (e) { $('title').textContent = 'Not saved: ' + e; return; }
+  winCall('close')();
+};
 $('titlebar').ondblclick = (e) => { if (!e.target.closest('button')) winCall('toggleMaximize')(); };
 for (const el of document.querySelectorAll('.rz')) {
   el.addEventListener('mousedown', (e) => {
@@ -540,6 +543,37 @@ function closeCurrent(msg) {
   renderTree();
 }
 
+const editorExtensions = (undoKeys, vaultExts, onChange) => [
+  keymap.of([...closeBracketsKeymap, ...undoKeys, ...defaultKeymap, indentWithTab]),
+  drawSelection(), EditorView.lineWrapping, markdownSupport, syntaxHighlighting(hl),
+  closeBrackets(), markdownBrackets, markdownPairing,
+  ...vaultExts, extLinkPlugin, extLinkClick, emojiPlugin, taskPlugin, taskKeymap, editingKeymap, tableField, tableKeymap,
+  spellCompartment.of(EditorView.contentAttributes.of(spellcheckAttrs(settings.spellcheck))),
+  EditorView.updateListener.of((u) => { if (u.docChanged) { renderCount(u.state.doc); renderPreview(u.state.doc); onChange?.(); } }),
+];
+
+// a .md file outside any vault, opened from the file manager: plain local file, no sync
+async function showLoose(path) {
+  document.body.classList.add('loose');
+  $('welcome').hidden = true; $('app').hidden = false;
+  $('title').textContent = path;
+  let text;
+  try { text = await inv('read_loose'); } catch (e) { $('editor').innerHTML = `<p class="muted" style="padding:24px">${esc(String(e))}</p>`; return; }
+  let timer, saved = text;
+  const save = async () => {
+    clearTimeout(timer);
+    const t = cur.view.state.doc.toString();
+    if (t === saved) return;
+    await inv('write_loose', { text: t });
+    saved = t; $('title').textContent = path;
+  };
+  const autosave = () => { clearTimeout(timer); timer = setTimeout(() => save().catch((e) => { $('title').textContent = 'Not saved: ' + e; }), 500); };
+  cur = { id: null, path, save };
+  cur.view = new EditorView({ parent: $('editor'), state: EditorState.create({ doc: text, extensions: [history(), ...editorExtensions(historyKeymap, [tagPlugin], autosave)] }) });
+  renderCount(cur.view.state.doc);
+  cur.view.focus();
+}
+
 async function openFile(id) {
   const f = files.find((x) => x.id === id); if (!f) return;
   if (cur?.id === id) return;
@@ -575,12 +609,7 @@ async function openFile(id) {
     state: EditorState.create({
       doc: ytext.toString(),
       extensions: [
-        keymap.of([...closeBracketsKeymap, ...yUndoManagerKeymap, ...defaultKeymap, indentWithTab]),
-        drawSelection(), EditorView.lineWrapping, markdownSupport, syntaxHighlighting(hl),
-        closeBrackets(), markdownBrackets, markdownPairing, autocompletion({ override: [wikiComplete] }),
-        wikiPlugin, wikiClick, tagPlugin, tagClick, extLinkPlugin, extLinkClick, emojiPlugin, taskPlugin, taskKeymap, editingKeymap, tableField, tableKeymap,
-        spellCompartment.of(EditorView.contentAttributes.of(spellcheckAttrs(settings.spellcheck))),
-        EditorView.updateListener.of((u) => { if (u.docChanged) { renderCount(u.state.doc); renderPreview(u.state.doc); } }),
+        ...editorExtensions(yUndoManagerKeymap, [autocompletion({ override: [wikiComplete] }), wikiPlugin, wikiClick, tagPlugin, tagClick]),
         yCollab(ytext, awareness, { undoManager: undo }),
       ],
     }),
@@ -660,7 +689,7 @@ function switcher() {
 
 document.addEventListener('keydown', (e) => {
   const mod = e.ctrlKey || e.metaKey;
-  if (!mod || $('app').hidden) return;
+  if (!mod || $('app').hidden || document.body.classList.contains('loose')) return;
   if (e.key === 'p') { e.preventDefault(); switcher(); }
   else if (e.key === 'n') { e.preventDefault(); newFile(); }
   else if (e.key === 'F' || (e.shiftKey && e.key === 'f')) { e.preventDefault(); $('q').focus(); }
@@ -914,9 +943,16 @@ async function showApp() {
 }
 
 (async () => {
+  // another file was double-clicked while we run: reload and let app_state route it
+  await T.event.listen('launch', async () => { try { await cur?.save?.(); } catch {} location.reload(); });
   try {
     const st = await inv('app_state');
-    if (st.vault) await showApp(); else await showWelcome(st.error);
+    if (st.open?.loose) await showLoose(st.open.loose);
+    else if (st.vault) {
+      await showApp();
+      const f = st.open?.note && files.find((x) => x.path === st.open.note);
+      if (f) openFile(f.id);
+    } else await showWelcome(st.error);
   } catch (error) { showFatal(error); }
 })();
 

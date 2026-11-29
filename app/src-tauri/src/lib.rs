@@ -10,6 +10,8 @@ use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 struct AppState {
     h: tokio::sync::Mutex<Option<Handle>>,
     net: std::sync::Mutex<Option<serde_json::Value>>,
+    launch: std::sync::Mutex<Option<PathBuf>>,
+    loose: std::sync::Mutex<Option<PathBuf>>,
 }
 
 struct Handle {
@@ -115,6 +117,45 @@ async fn with_vault<T>(st: &State<'_, AppState>, f: impl FnOnce(&mut Vault, &Unb
     f(&mut v, &h.cmds).map_err(e)
 }
 
+// the file passed on the command line (double-clicked in a file manager)
+fn arg_path(args: &[String], cwd: &Path) -> Option<PathBuf> {
+    let a = args.iter().skip(1).find(|a| !a.starts_with('-'))?;
+    std::fs::canonicalize(cwd.join(a)).ok().filter(|p| p.is_file())
+}
+
+// a file inside a vault opens as a note of that vault, any other file in the local-only editor
+async fn open_launch(app: &AppHandle, st: &State<'_, AppState>, p: PathBuf) -> R<serde_json::Value> {
+    let Some(root) = p.ancestors().skip(1).find(|d| d.join(".rhodon/meta.json").exists()) else {
+        *st.loose.lock().unwrap() = Some(p.clone());
+        return Ok(json!({ "loose": p }));
+    };
+    let rel = p.strip_prefix(root).map_err(e)?.to_string_lossy().replace('\\', "/");
+    let cur = with_vault(st, |v, _| Ok(v.dir.clone())).await.ok().and_then(|d| std::fs::canonicalize(d).ok());
+    if cur.as_deref() != Some(root) {
+        start(app, st, Vault::open(root).map_err(e)?).await?;
+    }
+    with_vault(st, |v, _| {
+        if !v.entries().values().any(|x| *x == rel) {
+            v.scan_disk()?;
+        }
+        Ok(())
+    })
+    .await?;
+    Ok(json!({ "note": rel }))
+}
+
+#[tauri::command]
+fn read_loose(st: State<'_, AppState>) -> R<String> {
+    let p = st.loose.lock().unwrap().clone().ok_or("no file open")?;
+    std::fs::read_to_string(p).map_err(e)
+}
+
+#[tauri::command]
+fn write_loose(st: State<'_, AppState>, text: String) -> R<()> {
+    let p = st.loose.lock().unwrap().clone().ok_or("no file open")?;
+    std::fs::write(p, text).map_err(e)
+}
+
 #[derive(Serialize)]
 struct Info {
     path: String,
@@ -125,6 +166,18 @@ struct Info {
 #[tauri::command]
 async fn app_state(app: AppHandle, st: State<'_, AppState>) -> R<serde_json::Value> {
     let mut error = None;
+    let launch = st.launch.lock().unwrap().take();
+    let open = match launch {
+        // a vault that fails to open still leaves its file editable on disk
+        Some(p) => Some(open_launch(&app, &st, p.clone()).await.unwrap_or_else(|_| {
+            *st.loose.lock().unwrap() = Some(p.clone());
+            json!({ "loose": p })
+        })),
+        None => None,
+    };
+    if open.as_ref().is_some_and(|o| o.get("loose").is_some()) {
+        return Ok(json!({ "open": open }));
+    }
     if st.h.lock().await.is_none() {
         if let Some(p) = last_vault_file(&app).and_then(|f| std::fs::read_to_string(f).ok()) {
             let path = p.trim().to_string();
@@ -139,7 +192,7 @@ async fn app_state(app: AppHandle, st: State<'_, AppState>) -> R<serde_json::Val
         }
     }
     let info = with_vault(&st, |v, _| Ok(Info { path: v.dir.to_string_lossy().into(), id: v.meta.vault_id.clone(), server: v.meta.server.clone() })).await.ok();
-    Ok(json!({ "vault": info, "error": error }))
+    Ok(json!({ "vault": info, "error": error, "open": open }))
 }
 
 #[tauri::command]
@@ -514,29 +567,43 @@ fn debug_log(_msg: String) {}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .setup(|_app| {
-            #[cfg(debug_assertions)]
-            eval_hook(_app);
-            Ok(())
-        })
-        .plugin(tauri_plugin_dialog::init())
-        .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![
-            app_state, net_state, default_dir, invite_name, open_url, note_index, list_vaults, switch_vault, create_vault, join_vault, list_files, open_doc, doc_update, aware_update, create_file, rename_file, delete_file, create_dir, rename_dir, delete_dir, list_dirs, list_trash, restore_trash, purge_trash, empty_trash, export_vault, import_folder, search, invite, read_image, debug_log
-        ])
-        .build(tauri::generate_context!())
-        .expect("error building app")
-        .run(|app, ev| {
-            if let tauri::RunEvent::Exit = ev {
-                let st = app.state::<AppState>();
-                tauri::async_runtime::block_on(async {
-                    if let Some(h) = st.h.lock().await.as_ref() {
-                        let _ = h.v.lock().await.flush();
-                    }
-                });
-            }
-        });
+    let b = tauri::Builder::default();
+    // release only, so a dev build can run next to the installed app
+    #[cfg(not(debug_assertions))]
+    let b = b.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+        if let Some(p) = arg_path(&args, Path::new(&cwd)) {
+            *app.state::<AppState>().launch.lock().unwrap() = Some(p);
+            let _ = app.emit("launch", ());
+        }
+        if let Some(w) = app.get_webview_window("main") {
+            let _ = w.unminimize();
+            let _ = w.set_focus();
+        }
+    }));
+    b.setup(|app| {
+        let cwd = std::env::current_dir().unwrap_or_default();
+        *app.state::<AppState>().launch.lock().unwrap() = arg_path(&std::env::args().collect::<Vec<_>>(), &cwd);
+        #[cfg(debug_assertions)]
+        eval_hook(app);
+        Ok(())
+    })
+    .plugin(tauri_plugin_dialog::init())
+    .manage(AppState::default())
+    .invoke_handler(tauri::generate_handler![
+        app_state, net_state, default_dir, invite_name, open_url, note_index, list_vaults, switch_vault, create_vault, join_vault, list_files, open_doc, doc_update, aware_update, create_file, rename_file, delete_file, create_dir, rename_dir, delete_dir, list_dirs, list_trash, restore_trash, purge_trash, empty_trash, export_vault, import_folder, search, invite, read_image, read_loose, write_loose, debug_log
+    ])
+    .build(tauri::generate_context!())
+    .expect("error building app")
+    .run(|app, ev| {
+        if let tauri::RunEvent::Exit = ev {
+            let st = app.state::<AppState>();
+            tauri::async_runtime::block_on(async {
+                if let Some(h) = st.h.lock().await.as_ref() {
+                    let _ = h.v.lock().await.flush();
+                }
+            });
+        }
+    });
 }
 
 #[cfg(test)]
