@@ -265,3 +265,29 @@ body.mobile .node { height:40px; }
 body.mobile .esc-hint { visibility:hidden; }
 body.mobile .cm-scroller { padding:8px 0; }
 body.mobile .cm-line { padding:0 10px; }
+body.welcome #title { visibility:hidden; }
+.mobile-only { display:none; }
+body.mobile .mobile-only { display:revert; }
+body.mobile .desktop-only, body.mobile .set-row.pick small.mono { display:none !important; }
+/* phone dialogs: big ones fill the screen, small ones are sheets at the bottom, all above the drawer */
+body.mobile #modal { z-index:30; align-items:flex-end; }
+body.mobile #modal-wrap { width:100%; }
+body.mobile #modal-wrap:has(.set-head) { height:100%; }
+body.mobile #modal-card { box-sizing:border-box; width:100vw; max-width:none; border-radius:12px 12px 0 0; border-width:1px 0 0; padding:18px 16px 22px; }
+body.mobile #modal-card:has(.set-head), body.mobile #modal-card:has(.set-split) { height:100%; max-height:none; border-radius:0; border:0; }
+body.mobile #modal-card:has(.set-head) { padding:10px 14px 24px; }
+body.mobile .set-split { flex-direction:column; }
+body.mobile .set-split:not(.no-themes) .set-left { display:none; }
+body.mobile .set-right { border-left:0; }
+body.mobile .set-head h3 { font-size:18px; }
+body.mobile .set-row { padding:12px 14px; }
+body.mobile .set-row:not(.pick):not(:has(> .switch)):not(:has(> button)) { flex-direction:column; align-items:stretch; gap:10px; }
+body.mobile .set-row input:not(.switch) { width:100%; }
+body.mobile .seg { justify-content:flex-start; }
+body.mobile #s-cur .tp-item { width:100%; }
+body.mobile .tp-grid { grid-template-columns:1fr; }
+body.mobile .tp-bar { flex-wrap:wrap; }
+body.mobile .tp-bar input { order:3; flex-basis:100%; }
+/* the long-press menu is a sheet too */
+body.mobile #ctx { left:0 !important; right:0; top:auto !important; bottom:0; z-index:31; border-radius:12px 12px 0 0; border-width:1px 0 0; padding:8px 8px 16px; box-shadow:0 0 0 100vmax var(--scrim); }
+body.mobile .ctx-item { padding:14px 16px; font-size:15px; }

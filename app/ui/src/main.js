@@ -160,6 +160,7 @@ const spellCompartment = new Compartment();
 
 // ---------- modal helpers ----------
 function modal(html, onMount) {
+  drawer(false);
   $('modal-card').innerHTML = html;
   $('modal').classList.remove('closing');
   $('modal').hidden = false;
@@ -367,6 +368,25 @@ function ctxMenu(e, target) {
   m.style.top = Math.min(e.clientY, innerHeight - (items.length * 28 + 10) * k) / k + 'px';
 }
 const closeCtx = () => { $('ctx').hidden = true; };
+
+// Android's back button closes the innermost open thing (menu, theme list, dialog, drawer).
+// The listener exists only while something is open, so with nothing open back leaves the app as usual.
+if (mobile) {
+  let listener = null;
+  const open = () => !$('ctx').hidden || !$('modal').hidden || document.body.classList.contains('drawer');
+  const back = () => {
+    const split = document.querySelector('#modal:not([hidden]) .set-split:not(.no-themes)');
+    if (!$('ctx').hidden) closeCtx();
+    else if (split) split.classList.add('no-themes');
+    else if (!$('modal').hidden) $('modal').dispatchEvent(new MouseEvent('mousedown', { button: 0 }));
+    else drawer(false);
+  };
+  const sync = async () => {
+    if (open() && !listener) listener = T.app.onBackButtonPress(back);
+    else if (!open() && listener) { const l = listener; listener = null; (await l).unregister(); }
+  };
+  for (const el of [$('ctx'), $('modal'), document.body]) new MutationObserver(sync).observe(el, { attributes: true, attributeFilter: ['hidden', 'class'] });
+}
 document.addEventListener('mousedown', (e) => { if (!$('ctx').contains(e.target)) closeCtx(); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeCtx(); });
 $('tree').oncontextmenu = (e) => ctxMenu(e, {});
@@ -804,7 +824,7 @@ $('btn-vaults').onclick = guard(async () => {
   const OUT = '<svg class="ico" viewBox="0 0 24 24"><path fill="currentColor" d="M19 15v4H5v-4H3v6h18v-6zM12 4l-6 6 1.41 1.41L11 7.83V16h2V7.83l3.59 3.58L18 10z"/></svg>';
   dlg('Vaults', `<div class="set-group">${vs.map((v, i) => `<div class="set-row pick${v.active ? ' active' : ''}${v.missing ? ' missing' : ''}" data-i="${i}" title="${esc(v.path)}">${DB}<span><b>${esc(v.name || v.path)}</b><small class="mono">${esc(v.path)}</small></span>${v.active ? CHECK : ''}</div>`).join('')}<div class="set-row pick" id="v-new">${PLUS}<span><b>New or join vault</b><small>Create an empty vault or join one with an invite</small></span></div></div>
     <div class="set-sec">Notes</div>
-    <div class="set-group"><div class="set-row pick" id="v-import">${INTO}<span><b>Import notes from folder</b><small>Add every .md file under a folder</small></span></div><div class="set-row pick" id="v-export">${OUT}<span><b>Export notes to folder</b><small>Write the vault as plain markdown files</small></span></div><div class="set-row pick" id="v-trash">${BIN}<span><b>Trash</b><small>Deleted notes kept on this device</small></span></div></div>`, (close) => {
+    <div class="set-group"><div class="set-row pick desktop-only" id="v-import">${INTO}<span><b>Import notes from folder</b><small>Add every .md file under a folder</small></span></div><div class="set-row pick desktop-only" id="v-export">${OUT}<span><b>Export notes to folder</b><small>Write the vault as plain markdown files</small></span></div><div class="set-row pick" id="v-trash">${BIN}<span><b>Trash</b><small>Deleted notes kept on this device</small></span></div></div>`, (close) => {
     document.querySelectorAll('.set-row.pick[data-i]').forEach((b) => b.onclick = async () => {
       const v = vs[b.dataset.i];
       if (v.missing) { toast('This vault folder is missing. Move it back, or open another vault.', { error: true }); return; }
@@ -864,9 +884,9 @@ $('btn-settings').onclick = guard(async () => {
     <div class="set-sec">Editor</div>
     <div class="set-group">${toggle('s-words', 'Word count', 'Show the number of words in the title bar', settings.words)}${toggle('s-spell', 'Spell check', 'Underline misspelled words while typing', settings.spellcheck)}</div>
     <div class="set-sec">Vault</div>
-    <div class="set-group"><div class="set-row"><span><b>Location</b><small class="mono">${esc(info.vault?.path || '')}</small></span></div><div class="set-row"><span><b>Id</b><small class="mono">${esc(info.vault?.id || '')}</small></span></div></div>
+    <div class="set-group"><div class="set-row desktop-only"><span><b>Location</b><small class="mono">${esc(info.vault?.path || '')}</small></span></div><div class="set-row"><span><b>Id</b><small class="mono">${esc(info.vault?.id || '')}</small></span></div></div>
   </div><div class="set-right">
-    <div class="tp-bar"><input id="tp-q" placeholder="Search themes..." autocomplete="off" spellcheck="false"><div class="seg" id="tp-kind"><button data-k="all" class="on">All</button><button data-k="dark">Dark</button><button data-k="mid">Mid</button><button data-k="light">Light</button></div></div>
+    <div class="tp-bar"><button id="tp-done" class="mobile-only">Done</button><input id="tp-q" placeholder="Search themes..." autocomplete="off" spellcheck="false"><div class="seg" id="tp-kind"><button data-k="all" class="on">All</button><button data-k="dark">Dark</button><button data-k="mid">Mid</button><button data-k="light">Light</button></div></div>
     <div id="tp-list"></div>
   </div></div>`, (close) => {
     let shown = null, query = '', kindF = 'all';
@@ -903,6 +923,7 @@ $('btn-settings').onclick = guard(async () => {
     }
     document.addEventListener('keydown', onKey, true);
     $('s-x').onclick = end;
+    $('tp-done').onclick = () => document.querySelector('.set-split').classList.add('no-themes');
     $('s-cur').onclick = () => { const h = document.querySelector('.set-split').classList.toggle('no-themes'); if (!h) $('tp-q').focus(); };
     $('tp-q').oninput = () => { query = $('tp-q').value.trim(); draw(); };
     document.querySelectorAll('#tp-kind button').forEach((b) => b.onclick = () => {
