@@ -3,4 +3,4 @@ node_modules/
 app/ui/dist/
 dist-bin/
 .claude/
-app/src-tauri/gen/
+app/src-tauri/gen/schemas/

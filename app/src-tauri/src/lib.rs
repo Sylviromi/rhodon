@@ -223,7 +223,7 @@ fn net_state(st: State<'_, AppState>) -> Option<serde_json::Value> {
 #[tauri::command]
 fn default_dir(app: AppHandle) -> String {
     let saved = app.path().app_config_dir().ok().and_then(|d| std::fs::read_to_string(d.join("main_folder")).ok());
-    saved.map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).unwrap_or_else(|| app.path().home_dir().map(|h| h.join("Rhodon")).unwrap_or_default().to_string_lossy().into())
+    saved.map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).unwrap_or_else(|| if cfg!(mobile) { app.path().app_data_dir() } else { app.path().home_dir() }.map(|h| h.join("Rhodon")).unwrap_or_default().to_string_lossy().into())
 }
 
 #[tauri::command]
@@ -232,13 +232,14 @@ fn invite_name(invite: String) -> Option<String> {
 }
 
 #[tauri::command]
-fn open_url(url: String) -> R<()> {
+fn open_url(app: AppHandle, url: String) -> R<()> {
     let lower = url.to_lowercase();
     let target = if lower.starts_with("www.") { format!("https://{url}") } else { url };
     if !(lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("mailto:") || lower.starts_with("www.")) {
         return Err("unsupported link".into());
     }
-    open::that(target).map_err(e)
+    use tauri_plugin_opener::OpenerExt;
+    app.opener().open_url(target, None::<&str>).map_err(e)
 }
 
 fn image_rel_path(path: &str) -> Option<&str> {
@@ -317,6 +318,7 @@ fn run_in_repo(cmd: &str, args: &[&str]) -> R<String> {
 }
 
 // subjects of commits on origin/main that this build lacks, via the user's own git credentials
+#[cfg(desktop)]
 fn missing_commits() -> R<Vec<String>> {
     let commit = env!("RHODON_COMMIT");
     if commit.is_empty() {
@@ -340,7 +342,54 @@ fn install_command() -> String {
     repo().join("scripts/install.sh").to_string_lossy().into()
 }
 
+// shortcut: bare HTTP/1.1 GET that expects Content-Length bodies, which is what our own server sends;
+// use a real client if the server moves behind TLS (wss://) or a proxy that chunks responses
+#[cfg(mobile)]
+fn http_get(path: &str) -> R<Vec<u8>> {
+    use std::io::{Read, Write};
+    let host = rhodon_core::SERVER.trim_start_matches("ws://").split('/').next().unwrap_or_default();
+    let mut s = std::net::TcpStream::connect(host).map_err(e)?;
+    s.set_read_timeout(Some(std::time::Duration::from_secs(120))).map_err(e)?;
+    write!(s, "GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").map_err(e)?;
+    let mut buf = Vec::new();
+    s.read_to_end(&mut buf).map_err(e)?;
+    let end = buf.windows(4).position(|w| w == b"\r\n\r\n").ok_or("bad response from update server")?;
+    let status = String::from_utf8_lossy(&buf[..end]).lines().next().unwrap_or_default().to_string();
+    if !status.starts_with("HTTP/1.1 200") {
+        return Err(format!("update server: {status}"));
+    }
+    Ok(buf.split_off(end + 4))
+}
+
+// phones compare with the release that scripts/release-android.sh published on the sync server
+#[cfg(mobile)]
+fn missing_commits() -> R<Vec<String>> {
+    let commit = env!("RHODON_COMMIT");
+    let latest: serde_json::Value = serde_json::from_slice(&http_get("/app/latest.json")?).map_err(e)?;
+    if commit.is_empty() || latest["commit"] == commit {
+        return Ok(vec![]);
+    }
+    let log = latest["log"].as_array().cloned().unwrap_or_default();
+    Ok(log.iter().take_while(|c| c[0] != commit).filter_map(|c| c[1].as_str().map(String::from)).collect())
+}
+
+#[cfg(mobile)]
+struct Installer(tauri::plugin::PluginHandle<tauri::Wry>);
+
+// download the published APK and hand it to Android's installer
+#[cfg(mobile)]
+#[tauri::command]
+async fn update_now(app: AppHandle) -> R<()> {
+    let apk = app.path().app_cache_dir().map_err(e)?.join("update.apk");
+    let bytes = tauri::async_runtime::spawn_blocking(|| http_get("/app/rhodon.apk")).await.map_err(e)??;
+    std::fs::create_dir_all(apk.parent().unwrap()).map_err(e)?;
+    std::fs::write(&apk, bytes).map_err(e)?;
+    app.state::<Installer>().0.run_mobile_plugin::<serde_json::Value>("install", json!({ "path": apk })).map_err(e)?;
+    Ok(())
+}
+
 // pull, rebuild and reinstall, then restart into the new binary
+#[cfg(desktop)]
 #[tauri::command]
 async fn update_now(app: AppHandle) -> R<()> {
     tauri::async_runtime::spawn_blocking(|| {
@@ -626,7 +675,7 @@ fn debug_log(_msg: String) {}
 pub fn run() {
     let b = tauri::Builder::default();
     // release only, so a dev build can run next to the installed app
-    #[cfg(not(debug_assertions))]
+    #[cfg(all(desktop, not(debug_assertions)))]
     let b = b.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
         if let Some(p) = arg_path(&args, Path::new(&cwd)) {
             *app.state::<AppState>().launch.lock().unwrap() = Some(p);
@@ -637,12 +686,22 @@ pub fn run() {
             let _ = w.set_focus();
         }
     }));
+    // Android's package installer, reached through InstallerPlugin.kt
+    #[cfg(mobile)]
+    let b = b.plugin(
+        tauri::plugin::Builder::<tauri::Wry, ()>::new("installer")
+            .setup(|app, api| {
+                app.manage(Installer(api.register_android_plugin("app.rhodon.notes", "InstallerPlugin")?));
+                Ok(())
+            })
+            .build(),
+    );
     b.setup(|app| {
         let cwd = std::env::current_dir().unwrap_or_default();
         *app.state::<AppState>().launch.lock().unwrap() = arg_path(&std::env::args().collect::<Vec<_>>(), &cwd);
         #[cfg(debug_assertions)]
         eval_hook(app);
-        #[cfg(debug_assertions)]
+        #[cfg(all(desktop, debug_assertions))]
         std::thread::spawn(|| match missing_commits() {
             Ok(news) if !news.is_empty() => eprintln!("rhodon: origin/main has {} commit(s) this build lacks:\n  {}", news.len(), news.join("\n  ")),
             _ => {}
@@ -650,6 +709,7 @@ pub fn run() {
         Ok(())
     })
     .plugin(tauri_plugin_dialog::init())
+    .plugin(tauri_plugin_opener::init())
     .manage(AppState::default())
     .invoke_handler(tauri::generate_handler![
         app_state, net_state, default_dir, invite_name, open_url, note_index, list_vaults, switch_vault, create_vault, join_vault, list_files, open_doc, doc_update, aware_update, create_file, rename_file, delete_file, create_dir, rename_dir, delete_dir, list_dirs, list_trash, restore_trash, purge_trash, empty_trash, export_vault, import_folder, search, invite, read_image, read_loose, write_loose, update_check, install_command, update_now, debug_log

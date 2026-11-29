@@ -6,7 +6,7 @@ BIN=${XDG_BIN_HOME:-$HOME/.local/bin}
 DATA=${XDG_DATA_HOME:-$HOME/.local/share}
 "$ROOT/scripts/app.sh" -r --no-run
 install -Dm755 "$ROOT/target/release/rhodon-app" "$BIN/rhodon"
-install -Dm644 "$ROOT/app/src-tauri/icons/icon.png" "$DATA/icons/hicolor/128x128/apps/rhodon.png"
+install -Dm644 "$ROOT/app/src-tauri/icons/icon.png" "$DATA/icons/hicolor/512x512/apps/rhodon.png"
 mkdir -p "$DATA/applications"
 cat > "$DATA/applications/rhodon.desktop" <<EOF
 [Desktop Entry]
