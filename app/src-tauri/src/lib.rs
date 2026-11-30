@@ -862,6 +862,12 @@ fn debug_log(_msg: String) {}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // WebKitGTK's DMA-BUF renderer stops painting after scrolling Settings on Hyprland (Intel + NVIDIA);
+    // still overridable from the environment
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
     let b = tauri::Builder::default();
     // release only, so a dev build can run next to the installed app
     #[cfg(all(desktop, not(debug_assertions)))]
