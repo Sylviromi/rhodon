@@ -260,6 +260,15 @@ button.icon.done { color:var(--ok); }
 body.mobile #wincontrols, body.mobile #resizers, body.mobile #resizer, body.mobile #titlebar .brand, body.mobile #count, body.mobile .set-row:has(#w-path) { display:none; }
 body.mobile #titlebar { height:46px; padding:0 6px 0 4px; gap:6px; }
 body.mobile.loose #titlebar { padding-left:14px; }
+/* edge to edge: the page runs behind Android's bars; --sat/--sab/--sal/--sar are their sizes, set by the app */
+body.mobile { padding:0 var(--sar, 0px) 0 var(--sal, 0px); box-sizing:border-box; }
+body.mobile #titlebar { box-sizing:border-box; height:calc(46px + var(--sat, 0px)); padding-top:var(--sat, 0px); }
+body.mobile #welcome { padding-bottom:var(--sab, 0px); }
+/* notes scroll on under the navigation bar */
+body.mobile #preview { padding-bottom:calc(24px + var(--sab, 0px)); }
+body.mobile aside { padding:var(--sat, 0px) 0 var(--sab, 0px) var(--sal, 0px); box-sizing:border-box; }
+body.mobile #toast { bottom:calc(18px + var(--sab, 0px)); }
+body.mobile #lock { padding:var(--sat, 0px) 0 var(--sab, 0px); }
 body.mobile #titlebar button.icon, body.mobile #titlebar #btn-preview { padding:8px; }
 body.mobile:not(.loose):not(.welcome) #titlebar #btn-menu, body.mobile #btn-new { display:flex; }
 body.mobile aside { position:fixed; z-index:20; top:0; bottom:0; left:0; width:min(320px, 85vw) !important; transform:translateX(-100%); transition:transform .2s ease-out; }
@@ -268,7 +277,7 @@ body.mobile.drawer #layout::after { content:""; position:fixed; inset:0; z-index
 body.mobile .side-top input, body.mobile .side-bottom button { height:38px; }
 body.mobile .node { height:40px; }
 body.mobile .esc-hint { visibility:hidden; }
-body.mobile .cm-scroller { padding:8px 0; }
+body.mobile .cm-scroller { padding:8px 0 calc(8px + var(--sab, 0px)); }
 body.mobile .cm-line { padding:0 10px; }
 body.welcome #title { visibility:hidden; }
 .mobile-only { display:none; }
@@ -278,9 +287,9 @@ body.mobile .desktop-only, body.mobile .set-row.pick small.mono { display:none !
 body.mobile #modal { z-index:30; align-items:flex-end; }
 body.mobile #modal-wrap { width:100%; }
 body.mobile #modal-wrap:has(.set-head) { height:100%; }
-body.mobile #modal-card { box-sizing:border-box; width:100vw; max-width:none; border-radius:12px 12px 0 0; border-width:1px 0 0; padding:18px 16px 22px; }
+body.mobile #modal-card { box-sizing:border-box; width:100vw; max-width:none; border-radius:12px 12px 0 0; border-width:1px 0 0; padding:18px 16px calc(22px + var(--sab, 0px)); }
 body.mobile #modal-card:has(.set-head), body.mobile #modal-card:has(.set-split) { height:100%; max-height:none; border-radius:0; border:0; }
-body.mobile #modal-card:has(.set-head) { padding:10px 14px 24px; }
+body.mobile #modal-card:has(.set-head) { padding:calc(10px + var(--sat, 0px)) 14px calc(24px + var(--sab, 0px)); }
 body.mobile .set-split { flex-direction:column; }
 body.mobile .set-split:not(.no-themes) .set-left { display:none; }
 body.mobile .set-right { border-left:0; }
@@ -295,7 +304,7 @@ body.mobile .tp-grid { grid-template-columns:1fr; }
 body.mobile .tp-bar { flex-wrap:wrap; }
 body.mobile .tp-bar input { order:3; flex-basis:100%; }
 /* the long-press menu is a sheet too */
-body.mobile #ctx { left:0 !important; right:0; top:auto !important; bottom:0; z-index:31; border-radius:12px 12px 0 0; border-width:1px 0 0; padding:8px 8px 16px; box-shadow:0 0 0 100vmax var(--scrim); }
+body.mobile #ctx { left:0 !important; right:0; top:auto !important; bottom:0; z-index:31; border-radius:12px 12px 0 0; border-width:1px 0 0; padding:8px 8px calc(16px + var(--sab, 0px)); box-shadow:0 0 0 100vmax var(--scrim); }
 body.mobile .ctx-item { padding:14px 16px; font-size:15px; }
 #fmtbar { display:flex; flex:none; gap:2px; padding:4px 6px; border-top:1px solid var(--line); background:var(--panel); overflow-x:auto; }
 #fmtbar[hidden] { display:none; }

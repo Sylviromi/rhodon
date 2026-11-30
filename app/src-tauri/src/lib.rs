@@ -192,15 +192,16 @@ fn take_intent(app: AppHandle) -> R<serde_json::Value> {
     }
 }
 
-// match Android's status and navigation bars to the theme (phones only)
+// match Android's status and navigation bar icons to the theme (phones only);
+// returns the space the bars take, in CSS pixels, since the page is drawn behind them
 #[tauri::command]
-fn set_bars(app: AppHandle, color: String, dark: bool) -> R<()> {
+fn set_bars(app: AppHandle, color: String, dark: bool) -> R<serde_json::Value> {
     #[cfg(mobile)]
     if color.len() == 7 && color.starts_with('#') {
-        app.state::<Android>().0.run_mobile_plugin::<serde_json::Value>("setBars", json!({ "color": color, "dark": dark })).map_err(e)?;
+        return app.state::<Android>().0.run_mobile_plugin::<serde_json::Value>("setBars", json!({ "color": color, "dark": dark })).map_err(e);
     }
     let _ = (app, color, dark);
-    Ok(())
+    Ok(serde_json::Value::Null)
 }
 
 // route a content:// file from another app like a double-clicked file on desktop: app_state opens it in the loose editor

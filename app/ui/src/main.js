@@ -164,11 +164,14 @@ const applyTheme = (name, auto = settings.theme === 'system' || !themes[settings
   for (const [k, v] of Object.entries(vars)) st.setProperty(k, v);
   document.documentElement.dataset.on = onDark ? 'dark' : 'light';
   setTheme(isDark ? 'dark' : 'light');
-  if (mobile) T.core.invoke('set_bars', { color: vars['--panel'], dark: isDark }).catch(() => {});
+  if (mobile) T.core.invoke('set_bars', { color: vars['--panel'], dark: isDark }).then((i) => {
+    for (const [k, v] of [['--sat', i?.top], ['--sab', i?.bottom], ['--sal', i?.left], ['--sar', i?.right]]) if (v != null) st.setProperty(k, `${v}px`);
+  }).catch(() => {});
 };
 dark.onchange = () => { applyTheme(); renderTree(); };
 applyTheme();
-const applyScale = () => { const z = SCALES[settings.scale] ?? 1; T?.webview?.getCurrentWebview().setZoom(z).catch(() => { document.documentElement.style.zoom = z === 1 ? '' : z; }); };
+// phones follow Android's own font and display size instead
+const applyScale = () => { const z = mobile ? 1 : SCALES[settings.scale] ?? 1; T?.webview?.getCurrentWebview().setZoom(z).catch(() => { document.documentElement.style.zoom = z === 1 ? '' : z; }); };
 applyScale();
 const spellCompartment = new Compartment();
 
@@ -982,7 +985,7 @@ $('btn-settings').onclick = guard(async () => {
     <div class="set-sec">Profile</div>
     <div class="set-group"><div class="set-row"><span><b>Icon</b><small>Shown next to files you are in</small></span><div class="seg" id="s-avatar">${Object.entries(AVATARS).map(([k, a]) => `<button data-k="${k}" title="${a.label}" class="${k === settings.avatar ? 'on' : ''}"><svg viewBox="0 0 32 32" width="22" height="22" fill="currentColor" style="display:block">${a.svg}</svg></button>`).join('')}</div></div><label class="set-row"><span><b>Name</b><small>Shown on your cursor to collaborators</small></span><input id="s-name" value="${esc(me.name)}"></label></div>
     <div class="set-sec">Appearance</div>
-    <div class="set-group"><div class="set-row"><span><b>Theme</b><small>Click to show or hide the list</small></span><div id="s-cur"></div></div><div class="set-row"><span><b>Interface size</b><small>Scales the whole app</small></span><div class="seg" id="s-scale">${Object.keys(SCALES).map((k) => `<button data-k="${k}" class="${k === settings.scale ? 'on' : ''}">${LABELS[k]}</button>`).join('')}</div></div></div>
+    <div class="set-group"><div class="set-row"><span><b>Theme</b><small>Click to show or hide the list</small></span><div id="s-cur"></div></div><div class="set-row desktop-only"><span><b>Interface size</b><small>Scales the whole app</small></span><div class="seg" id="s-scale">${Object.keys(SCALES).map((k) => `<button data-k="${k}" class="${k === settings.scale ? 'on' : ''}">${LABELS[k]}</button>`).join('')}</div></div></div>
     <div class="set-sec">Editor</div>
     <div class="set-group">${toggle('s-words', 'Word count', 'Show the number of words in the title bar', settings.words)}${toggle('s-spell', 'Spell check', 'Underline misspelled words while typing', settings.spellcheck)}</div>
     <div class="set-sec">Privacy</div>

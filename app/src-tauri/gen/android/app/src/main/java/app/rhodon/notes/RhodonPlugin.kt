@@ -39,7 +39,22 @@ class RhodonPlugin(private val activity: Activity) : Plugin(activity) {
   // the last share or open request, until the page takes it
   private var pending: JSObject? = null
 
-  override fun load(webView: WebView) = remember(activity.intent)
+  override fun load(webView: WebView) {
+    web = webView
+    remember(activity.intent)
+  }
+
+  companion object {
+    private var web: WebView? = null
+    private var insets = JSObject()
+
+    // bar sizes in CSS pixels; pushed to the page when they change (rotation, keyboard), and returned by setBars at startup
+    fun setInsets(top: Int, bottom: Int, left: Int, right: Int, density: Float) {
+      insets = JSObject().apply { put("top", top / density); put("bottom", bottom / density); put("left", left / density); put("right", right / density) }
+      val js = "(s=>{s.setProperty('--sat','${top / density}px');s.setProperty('--sab','${bottom / density}px');s.setProperty('--sal','${left / density}px');s.setProperty('--sar','${right / density}px')})(document.documentElement.style)"
+      web?.post { web?.evaluateJavascript(js, null) }
+    }
+  }
 
   override fun onNewIntent(intent: Intent) = remember(intent)
 
@@ -98,7 +113,7 @@ class RhodonPlugin(private val activity: Activity) : Plugin(activity) {
         isAppearanceLightNavigationBars = !args.dark
       }
     }
-    invoke.resolve()
+    invoke.resolve(insets)
   }
 
   // Hands a downloaded APK to Android's package installer, which asks the user to confirm.
