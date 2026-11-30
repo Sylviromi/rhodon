@@ -3,7 +3,7 @@ Description=Rhodon sync server (ciphertext only)
 After=network.target
 
 [Service]
-ExecStart=/usr/local/bin/rhodon-server --bind 127.0.0.1:7421 --db /var/lib/rhodon/server.db
+ExecStart=/usr/local/bin/rhodon-server --bind 127.0.0.1:7421 --db /var/lib/rhodon/server.db --app-dir /var/lib/rhodon/app
 Environment=RHODON_CREATE_SECRET=change-me
 DynamicUser=yes
 StateDirectory=rhodon

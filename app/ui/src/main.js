@@ -1110,13 +1110,17 @@ $('lock-pin').onkeydown = (e) => { if (e.key === 'Enter') $('lock-go').click(); 
 $('lock-bio').onclick = tryBiometric;
 let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
+  // phones keep the app alive for days, so look for updates again on return, at most hourly
+  if (!document.hidden && mobile && Date.now() - lastUpdateCheck > 3600000) checkUpdate();
   if (document.hidden) hiddenAt = Date.now();
   else if (hiddenAt && Date.now() - hiddenAt > 60000 && $('lock').hidden) lockApp();
 });
 
 // ---------- updates ----------
 const UPDATE_HINT = mobile ? 'Downloads the new version and opens the Android installer.' : 'Pulls from GitHub, rebuilds and restarts Rhodon. Takes a few minutes.';
+let lastUpdateCheck = 0;
 async function checkUpdate() {
+  lastUpdateCheck = Date.now();
   // raw invoke: being offline is not an error worth reporting here; Settings shows it
   const r = await T.core.invoke('update_check').catch(() => null);
   $('btn-update').hidden = !r?.news.length;

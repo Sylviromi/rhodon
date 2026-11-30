@@ -1,7 +1,8 @@
 #!/bin/sh
 # Build a signed Android APK and publish it where phones look for updates.
-# usage: RHODON_APP_DEST=host:/dir scripts/release-android.sh
-#   /dir is the sync server's --app-dir; without RHODON_APP_DEST the APK is only built.
+# usage: scripts/release-android.sh            publish to the sync server's --app-dir
+#        RHODON_APP_DEST= scripts/release-android.sh   only build
+RHODON_APP_DEST=${RHODON_APP_DEST-rivy-heart:/var/lib/rhodon/app}
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 export JAVA_HOME=${JAVA_HOME:-/usr/lib/jvm/java-17-openjdk}
