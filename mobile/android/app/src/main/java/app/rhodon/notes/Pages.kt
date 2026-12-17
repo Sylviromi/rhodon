@@ -86,14 +86,14 @@ fun SettingsPage(model: AppModel, activity: MainActivity) {
                     Icon(Icons.chevron, null, tint = p.muted)
                 }
                 Divider()
-                Toggle("Spell check", "Underline misspelled words while typing", model.spellcheck) { model.setSetting("spellcheck", it) }
+                Toggle("Spell check", null, model.spellcheck) { model.setSetting("spellcheck", it) }
                 Toggle("Live preview", "Hide markdown marks except on the line being edited", model.live) { model.setSetting("live", it) }
             }
             Section("You")
             Group {
-                SetRow("Name", model.userName.ifEmpty { "Not set" }.let { "$it, shown on your cursor to collaborators" }, onClick = { ask = "name" })
+                SetRow("Name", model.userName.ifEmpty { "Not set" }, onClick = { ask = "name" })
                 Divider()
-                SetRow("Icon", "Shown next to notes you are in") {
+                SetRow("Icon") {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         for ((k, label) in listOf("raccoon" to "Raccoon", "fox" to "Fox")) {
                             val on = model.avatar == k
@@ -111,9 +111,9 @@ fun SettingsPage(model: AppModel, activity: MainActivity) {
             Group {
                 SetRow("Vaults", model.vaultName, Icons.vaults, onClick = { model.pages.add(Page.Vaults) }) { Icon(Icons.chevron, null, tint = p.muted) }
                 Divider()
-                SetRow("Invite someone", "Share this vault with another device or person", Icons.invite, onClick = { model.act { inviteCode = model.invite() } })
+                SetRow("Invite someone", null, Icons.invite, onClick = { model.act { inviteCode = model.invite() } })
                 Divider()
-                SetRow("Trash", "Deleted notes kept on this device", Icons.delete, onClick = { model.pages.add(Page.Trash) }) { Icon(Icons.chevron, null, tint = p.muted) }
+                SetRow("Trash", null, Icons.delete, onClick = { model.pages.add(Page.Trash) }) { Icon(Icons.chevron, null, tint = p.muted) }
                 Divider()
                 Toggle("Daily copy", backup?.let { (on, last) -> if (on) "In Android/data/app.rhodon.notes/files/Backups${last?.let { ", last $it" } ?: ""}" else null } ?: "Once a day, keep every note as plain markdown on this phone", backup?.first == true, Icons.history) { on ->
                     model.act { model.setBackup(on); backup = model.backupState().let { (!it.isNull("dir")) to it.optString("last").ifEmpty { null } } }
@@ -130,7 +130,7 @@ fun SettingsPage(model: AppModel, activity: MainActivity) {
                     SetRow("Change PIN", onClick = { pinFor = bio })
                     if (activity.canBiometric()) {
                         Divider()
-                        Toggle("Fingerprint", "Unlock with your fingerprint instead of the PIN", bio) { b -> model.act { model.setBiometric(b); lock = true to b } }
+                        Toggle("Fingerprint", null, bio) { b -> model.act { model.setBiometric(b); lock = true to b } }
                     }
                 }
             }

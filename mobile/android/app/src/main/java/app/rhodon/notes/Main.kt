@@ -41,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -68,6 +69,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.zIndex
 import kotlin.math.abs
 
@@ -121,9 +123,16 @@ fun MainScreen(model: AppModel, activity: MainActivity) {
                 }
             }
             if (!model.drawerOpen) {
+                val view = LocalView.current
+                // Android's own back-gesture area claims this same edge strip, so it never reaches us unless excluded.
+                DisposableEffect(Unit) { onDispose { view.systemGestureExclusionRects = emptyList() } }
                 // only this edge strip opens the drawer on swipe; a cancelled (mostly vertical) drag here falls through to scrolling
                 Box(
                     Modifier.align(Alignment.CenterStart).fillMaxHeight().width(EdgeSwipeWidth)
+                        .onGloballyPositioned { c ->
+                            val b = c.boundsInWindow()
+                            view.systemGestureExclusionRects = listOf(android.graphics.Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt()))
+                        }
                         .pointerInput(Unit) {
                             var dragged = 0f
                             detectHorizontalDragGestures(
@@ -317,7 +326,7 @@ private fun Drawer(model: AppModel, onLong: (Target) -> Unit, onAsk: (Ask) -> Un
                                     onDragCancel = { dragging = null; dragOffset = Offset.Zero; hoverPath = null },
                                 )
                             }
-                            .padding(start = 10.dp + 16.dp * r.depth, end = 10.dp, top = 10.dp, bottom = 10.dp),
+                            .padding(start = 10.dp + 16.dp * r.depth, end = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         val icon = if (r.file != null) Icons.note else if (r.open) Icons.folderOpen else Icons.folder
