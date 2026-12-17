@@ -22,6 +22,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -179,4 +180,19 @@ fun Toggle(title: String, hint: String?, on: Boolean, icon: ImageVector? = null,
 @Composable
 fun Dot(color: Color) {
     Box(Modifier.size(8.dp).clip(RoundedCornerShape(50)).background(color))
+}
+
+/** A newer build is on the update server: what is happening, and Install. */
+@Composable
+fun UpdateCard(model: AppModel) {
+    val p = LocalPalette.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    Panel(Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.download, null, Modifier.size(20.dp), tint = p.green)
+            Spacer(Modifier.width(12.dp))
+            Text(model.updateText, Modifier.weight(1f), fontSize = 13.sp)
+            TextButton({ model.installUpdate(context) }, enabled = !model.updating) { Text("Install", color = if (model.updating) p.muted else p.accent, fontWeight = FontWeight.SemiBold) }
+        }
+    }
 }

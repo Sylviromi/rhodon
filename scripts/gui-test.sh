@@ -1,7 +1,7 @@
 #!/bin/sh
 # Headless GUI smoke test: debug app in a private weston, offline (no network), driven by the eval hook.
 # usage: scripts/gui-test.sh <eval.js>   prints debug.log
-# SHOT=out.png also captures the window (1280x800) after WAIT-3 seconds
+# SHOT=out.png also captures the window (1280x800) after WAIT-3 seconds; APP=path runs another binary
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd); D=${TMPDIR:-/tmp}/rhodon-gui-test; B=$ROOT/target/debug
 RT=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}; SOCK=wl-rhodon-$$
@@ -19,7 +19,7 @@ sed "s|@D@|$D|g; s|@INV@|$RHODON_TEST_INVITE|g" "$1" > "$D/cfg/app.rhodon.notes/
 XDG_RUNTIME_DIR=$RT weston --backend=headless --width=1280 --height=800 --shell=kiosk --renderer=pixman --debug --socket=$SOCK --no-config >"$D/weston.log" 2>&1 & W=$!
 sleep 2
 XDG_RUNTIME_DIR=$RT WAYLAND_DISPLAY=$SOCK GDK_BACKEND=wayland WEBKIT_DISABLE_COMPOSITING_MODE=1 XDG_CONFIG_HOME=$D/cfg XDG_DATA_HOME=$D/data \
-  timeout ${WAIT:-20} unshare -rn $B/rhodon-app >"$D/app.log" 2>&1 &
+  timeout ${WAIT:-20} unshare -rn ${APP:-$B/rhodon-app} >"$D/app.log" 2>&1 &
 A=$!
 if [ -n "$SHOT" ]; then
   sleep $((${WAIT:-20} - 3))

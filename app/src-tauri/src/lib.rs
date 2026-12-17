@@ -88,57 +88,114 @@ fn open_url(app: AppHandle, url: String) -> R<()> {
     app.opener().open_url(target, None::<&str>).map_err(e)
 }
 
-// the source checkout this binary was built from
-fn repo() -> PathBuf {
-    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    std::fs::canonicalize(&p).unwrap_or(p)
-}
+// ---------- self-update from GitHub releases ----------
+// A few times a day the app asks for the latest release; when it is newer, a download button
+// appears in the title bar. Its popup shows the release notes; Update downloads with a progress
+// bar and swaps the binary next to the running one; then the user confirms the restart.
+// shortcut: shells out to `curl` and `tar` instead of pulling an HTTP client into the build.
 
-fn run_in_repo(cmd: &str, args: &[&str]) -> R<String> {
-    let o = std::process::Command::new(cmd).args(args).current_dir(repo()).env("GIT_TERMINAL_PROMPT", "0").output().map_err(e)?;
-    if !o.status.success() {
-        let err = String::from_utf8_lossy(&o.stderr);
-        // the end of a failed build log is the part that says why
-        return Err(err.lines().rev().take(12).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n"));
+const REPO: &str = "Sylviromi/rhodon";
+const ASSET: &str = "rhodon-x86_64-linux.tar.gz";
+
+/// Directory of an installed (not `cargo build`) binary we may replace.
+fn install_dir() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    if exe.components().any(|c| c.as_os_str() == "target") {
+        return None; // source build: updates come from the checkout
     }
-    Ok(String::from_utf8_lossy(&o.stdout).to_string())
+    let dir = exe.parent()?.to_path_buf();
+    let probe = dir.join(".rhodon-write-test");
+    std::fs::write(&probe, b"").ok()?;
+    let _ = std::fs::remove_file(probe);
+    Some(dir)
 }
 
-// subjects of commits on origin/main that this build lacks, via the user's own git credentials
-fn missing_commits() -> R<Vec<String>> {
-    let commit = env!("RHODON_COMMIT");
-    if commit.is_empty() {
-        return Ok(vec![]);
-    }
-    run_in_repo("git", &["fetch", "-q", "origin", "main"])?;
-    Ok(run_in_repo("git", &["log", "--format=%s", &format!("{commit}..origin/main")])?.lines().map(String::from).collect())
+/// The latest release: tag, notes, and our tarball's URL and size. RHODON_UPDATE_URL overrides
+/// the release-info URL, to test the whole flow against a local `file://` JSON.
+fn latest() -> R<Value> {
+    let api = std::env::var("RHODON_UPDATE_URL").unwrap_or_else(|_| format!("https://api.github.com/repos/{REPO}/releases/latest"));
+    let out = std::process::Command::new("curl").args(["-fsSL", "--max-time", "20"]).arg(api).output().map_err(e)?;
+    let json: Value = serde_json::from_slice(&out.stdout).map_err(|_| "Could not reach GitHub".to_string())?;
+    parse_release(&json).ok_or_else(|| "The latest release has no Linux build".into())
 }
 
-// dev builds report updates on the terminal instead (see setup), where agents can see them
+fn parse_release(json: &Value) -> Option<Value> {
+    let asset = json["assets"].as_array()?.iter().find(|a| a["name"] == ASSET)?;
+    Some(json!({
+        "tag": json["tag_name"].as_str()?,
+        "notes": json["body"].as_str().unwrap_or("").trim(),
+        "url": asset["browser_download_url"].as_str()?,
+        "size": asset["size"].as_u64().unwrap_or(0),
+    }))
+}
+
+fn parse_version(v: &str) -> Option<(u64, u64, u64)> {
+    let mut parts = v.trim_start_matches('v').split('.');
+    let mut next = || parts.next()?.split('-').next()?.parse().ok();
+    Some((next()?, next()?, next()?))
+}
+
+fn newer(tag: &str, current: &str) -> bool {
+    matches!((parse_version(tag), parse_version(current)), (Some(a), Some(b)) if a > b)
+}
+
+/// This build's version, and the newer release on offer (null when up to date).
 #[tauri::command]
 async fn update_check() -> R<Value> {
-    if cfg!(debug_assertions) {
-        return Err("Dev build: updates are reported in the terminal".into());
+    const VERSION: &str = env!("CARGO_PKG_VERSION");
+    if install_dir().is_none() {
+        return Err(format!("Rhodon {VERSION}: source builds update by rebuilding"));
     }
-    let news = tauri::async_runtime::spawn_blocking(missing_commits).await.map_err(e)??;
-    Ok(json!({ "commit": env!("RHODON_COMMIT"), "news": news }))
+    let release = tauri::async_runtime::spawn_blocking(latest).await.map_err(e)??;
+    let offer = if newer(release["tag"].as_str().unwrap_or(""), VERSION) { release } else { Value::Null };
+    Ok(json!({ "current": VERSION, "release": offer }))
 }
 
+/// Download `release` and swap the binary in; "update-progress" events carry the bytes so far.
+/// The running app keeps its old binary until the user restarts.
 #[tauri::command]
-fn install_command() -> String {
-    repo().join("scripts/install.sh").to_string_lossy().into()
-}
-
-// pull, rebuild and reinstall, then restart into the new binary
-#[tauri::command]
-async fn update_now(app: AppHandle) -> R<()> {
-    tauri::async_runtime::spawn_blocking(|| {
-        run_in_repo("git", &["pull", "--ff-only", "-q", "origin", "main"])?;
-        run_in_repo("sh", &["scripts/install.sh"])
+async fn update_now(app: AppHandle, release: Value) -> R<()> {
+    let dir = install_dir().ok_or("source builds update by rebuilding")?;
+    let exe = std::env::current_exe().map_err(e)?.to_string_lossy().trim_end_matches(" (deleted)").to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        let tmp = dir.join(".rhodon-update");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).map_err(e)?;
+        let result = (|| -> R<()> {
+            let archive = tmp.join(ASSET);
+            let url = release["url"].as_str().ok_or("no download in the release")?;
+            let mut curl = std::process::Command::new("curl").args(["-fsSL", "--max-time", "600", "-o"]).arg(&archive).arg(url).spawn().map_err(|x| format!("curl: {x}"))?;
+            let status = loop {
+                if let Some(status) = curl.try_wait().map_err(e)? {
+                    break status;
+                }
+                let _ = app.emit("update-progress", std::fs::metadata(&archive).map_or(0, |m| m.len()));
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            };
+            if !status.success() {
+                return Err("download failed".into());
+            }
+            let unpacked = std::process::Command::new("tar").args(["--no-same-owner", "-xzf"]).arg(&archive).arg("-C").arg(&tmp).status();
+            if !unpacked.is_ok_and(|s| s.success()) {
+                return Err("could not unpack the release".into());
+            }
+            let new = tmp.join("rhodon").join("rhodon");
+            if !new.is_file() {
+                return Err("rhodon missing from the release".into());
+            }
+            std::fs::rename(&new, &exe).map_err(e)
+        })();
+        let _ = std::fs::remove_dir_all(&tmp);
+        result
     })
     .await
-    .map_err(e)??;
-    // install replaced the file we run from, so /proc reports it as "(deleted)"
+    .map_err(e)?
+}
+
+/// Restart into the binary update_now installed.
+#[tauri::command]
+fn update_restart(app: AppHandle) -> R<()> {
+    // the update replaced the file we run from, so /proc reports it as "(deleted)"
     let exe = std::env::current_exe().map_err(e)?.to_string_lossy().trim_end_matches(" (deleted)").to_string();
     // wait for this instance to exit, or the single-instance check hands the launch back to it
     std::process::Command::new("sh").args(["-c", "sleep 1; exec \"$0\"", &exe]).spawn().map_err(e)?;
@@ -254,17 +311,12 @@ pub fn run() {
         })));
         #[cfg(debug_assertions)]
         eval_hook(app);
-        #[cfg(debug_assertions)]
-        std::thread::spawn(|| match missing_commits() {
-            Ok(news) if !news.is_empty() => eprintln!("rhodon: origin/main has {} commit(s) this build lacks:\n  {}", news.len(), news.join("\n  ")),
-            _ => {}
-        });
         Ok(())
     })
     .plugin(tauri_plugin_dialog::init())
     .plugin(tauri_plugin_opener::init())
     .manage(AppState::default())
-    .invoke_handler(tauri::generate_handler![call, app_state, system_colors, open_url, read_loose, write_loose, update_check, install_command, update_now, debug_log])
+    .invoke_handler(tauri::generate_handler![call, app_state, system_colors, open_url, read_loose, write_loose, update_check, update_now, update_restart, debug_log])
     .build(tauri::generate_context!())
     .expect("error building app")
     .run(|app, ev| {
@@ -276,7 +328,32 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::gtk_colors;
+    use super::{gtk_colors, newer, parse_release, ASSET};
+
+    #[test]
+    fn compares_versions() {
+        assert!(newer("v0.4.0", "0.3.9"));
+        assert!(newer("v1.0.0", "0.10.0"));
+        assert!(!newer("v0.3.0", "0.3.0"));
+        assert!(!newer("v0.3.0-rc1", "0.3.0"));
+        assert!(!newer("nightly", "0.3.0"));
+    }
+
+    #[test]
+    fn reads_release_json() {
+        let json = serde_json::json!({
+            "tag_name": "v0.4.0",
+            "body": "- Live preview\n",
+            "assets": [
+                {"name": "other.tar.gz", "browser_download_url": "x", "size": 1},
+                {"name": ASSET, "browser_download_url": "https://e/t.tgz", "size": 12345}
+            ]
+        });
+        let r = parse_release(&json).unwrap();
+        assert_eq!((r["tag"].as_str(), r["url"].as_str(), r["size"].as_u64()), (Some("v0.4.0"), Some("https://e/t.tgz"), Some(12345)));
+        assert!(r["notes"].as_str().unwrap().contains("Live preview"));
+        assert!(parse_release(&serde_json::json!({"tag_name": "v1", "assets": []})).is_none());
+    }
 
     #[test]
     fn reads_libadwaita_colours_following_references() {

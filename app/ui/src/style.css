@@ -31,12 +31,20 @@ h1 { margin:0 0 4px; }
 body:not(.loose) #titlebar #title:hover { color:var(--fg); cursor:pointer; }
 #titlebar #count { font-size:12px; white-space:nowrap; }
 #btn-preview { margin-left:2px; }
-#btn-update { display:inline-flex; align-items:center; gap:5px; font-size:12px; padding:2px 8px 2px 6px; border-radius:999px; background:var(--hover); color:var(--accent); white-space:nowrap; }
+#btn-update { display:inline-flex; align-items:center; gap:5px; font-size:12px; padding:2px 8px 2px 6px; border-radius:999px; background:var(--hover); color:var(--ok); white-space:nowrap; }
 #btn-update[hidden] { display:none; }
+.u-card { width:min(440px, 80vw); }
+.u-sub { font-size:12px; margin:-4px 0 14px; }
+.u-notes { max-height:260px; overflow:auto; font-size:13px; }
+.u-notes ul { margin:0; padding-left:18px; } .u-notes li { margin:4px 0; } .u-notes li::marker { color:var(--ok); } .u-notes p { margin:4px 0; color:var(--muted); }
+.u-cap { font-size:11px; font-weight:600; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:10px 0 4px; }
+.u-err { color:var(--err); font-size:12px; margin:10px 0 0; }
+.u-bar { height:8px; border-radius:4px; background:var(--hover); overflow:hidden; } #u-fill { height:100%; width:0; background:var(--ok); border-radius:4px; transition:width .1s; }
+.u-size { font-size:12px; margin-top:8px; }
+.u-actions { margin-top:16px; justify-content:flex-end; gap:8px; }
 #titlebar #btn-links { display:inline-flex; align-items:center; gap:5px; font-size:12px; padding:2px 8px 2px 6px; border-radius:999px; background:var(--hover); color:var(--muted); white-space:nowrap; }
 #titlebar #btn-links:hover { color:var(--fg); }
 #titlebar #btn-links[hidden] { display:none; }
-.update-list { margin:0; padding:10px 14px 10px 30px; max-height:220px; overflow:auto; font-size:13px; }
 #wincontrols { display:flex; align-self:stretch; }
 #wincontrols .winbtn { width:40px; height:auto; padding:0; border-radius:0; background:transparent; color:var(--muted); display:flex; align-items:center; justify-content:center; }
 #wincontrols .winbtn:hover { background:var(--hover); color:var(--fg); }

@@ -2,7 +2,6 @@
 # Build the phone app (mobile/): the Rust core for one ABI, its Kotlin bindings, the
 # web editor, then a signed APK in target/android/rhodon.apk.
 # usage: scripts/android.sh [aarch64|x86_64]   default aarch64 (phones); x86_64 for the emulator
-# RHODON_COMMIT names the build's commit for the update check (release-android.sh sets it).
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 TARGET=${1:-aarch64}
@@ -50,7 +49,7 @@ cp app/ui/src/themes.json "$GEN/assets/ui/"
 
 cd mobile/android
 echo "sdk.dir=$ANDROID_HOME" > local.properties
-nice -n 19 ./gradlew --no-daemon -q assembleRelease -PrhodonBuild="$(git -C "$ROOT" rev-list --count HEAD)" -PrhodonCommit="${RHODON_COMMIT:-}" -PrhodonAbi="$ABI"
+nice -n 19 ./gradlew --no-daemon -q assembleRelease -PrhodonBuild="$(git -C "$ROOT" rev-list --count HEAD)" -PrhodonVersion="$(grep -m1 '^version' "$ROOT/app/src-tauri/Cargo.toml" | cut -d'"' -f2)" -PrhodonAbi="$ABI"
 mkdir -p "$ROOT/target/android"
 cp app/build/outputs/apk/release/app-release.apk "$ROOT/target/android/rhodon.apk"
 echo "built $ROOT/target/android/rhodon.apk"

@@ -26,7 +26,7 @@ struct Handle {
 
 /// host:port of the sync server, which also serves the phone app's updates over plain HTTP.
 pub fn server_host() -> String {
-    rhodon_core::SERVER.trim_start_matches("ws://").split('/').next().unwrap_or_default().to_string()
+    rhodon_core::default_server().map(|(s, _)| s.trim_start_matches("ws://").split('/').next().unwrap_or_default().to_string()).unwrap_or_default()
 }
 
 pub struct Session {
@@ -71,7 +71,9 @@ impl Session {
 
     pub async fn start(&self, mut vault: Vault) -> R<()> {
         let mut changes = vault.take_changes().ok_or("vault already started")?;
-        vault.set_server(Some(rhodon_core::SERVER.into()), Some(rhodon_core::SECRET.into())).map_err(e)?;
+        if let Some((server, secret)) = rhodon_core::default_server() {
+            vault.set_server(Some(server), Some(secret)).map_err(e)?;
+        }
         let has_server = vault.meta.server.is_some();
         let path = vault.dir.clone();
         let v = vault.shared();
@@ -302,7 +304,8 @@ impl Session {
             }
             "create_vault" => {
                 let dir = self.vault_dir(&arg::<String>(&a, "main")?, &arg::<String>(&a, "name")?)?;
-                let mut v = Vault::create(&dir, Some(rhodon_core::SERVER.into()), Some(rhodon_core::SECRET.into())).map_err(e)?;
+                let (server, secret) = rhodon_core::default_server().unzip();
+                let mut v = Vault::create(&dir, server, secret).map_err(e)?;
                 v.scan_disk().map_err(e)?;
                 to(self.start(v).await?)
             }

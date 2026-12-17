@@ -61,7 +61,6 @@ class AppModel(private val app: Rhodon) {
     var locked by mutableStateOf(false)
     var toast by mutableStateOf<Toast?>(null)
     var drawerOpen by mutableStateOf(false)
-    var news by mutableStateOf<List<String>>(emptyList())
     /** Folders shown open in the drawer. */
     var openDirs by mutableStateOf(prefs.getStringSet("open", emptySet())!!.toSet())
 
@@ -423,38 +422,82 @@ class AppModel(private val app: Rhodon) {
         if (System.currentTimeMillis() - lastUpdateCheck > 3_600_000) checkUpdate()
     }
 
-    // ---- updates, published by scripts/release-android.sh on the sync server ----
+    // ---- updates: scripts/release-android.sh puts rhodon.apk and build.json on the sync server ----
 
     private var lastUpdateCheck = 0L
+    /** The newer build the update server has, if any. */
+    var updateBuild by mutableStateOf<Long?>(null)
+    var updateText by mutableStateOf("")
+    var updating by mutableStateOf(false)
+    private var offerSha = ""
 
-    private fun get(path: String): ByteArray {
+    private fun open(path: String): HttpURLConnection {
         val c = URL("http://${core.serverHost()}$path").openConnection() as HttpURLConnection
         c.connectTimeout = 15_000
-        c.readTimeout = 120_000
-        try {
-            if (c.responseCode != 200) throw IllegalStateException("update server: HTTP ${c.responseCode}")
-            return c.inputStream.use { it.readBytes() }
-        } finally {
-            c.disconnect()
+        c.readTimeout = 20_000
+        if (c.responseCode != 200) { c.disconnect(); throw IllegalStateException("update server: HTTP ${c.responseCode}") }
+        return c
+    }
+
+    /** Ask the update server for a build newer than this one; throws when it cannot be reached. */
+    suspend fun fetchUpdate() = withContext(Dispatchers.IO) {
+        lastUpdateCheck = System.currentTimeMillis()
+        val c = open("/app/build.json")
+        val offer = try { JSONObject(c.inputStream.use { String(it.readBytes()) }) } finally { c.disconnect() }
+        val build = offer.getLong("build")
+        withContext(Dispatchers.Main) {
+            offerSha = offer.getString("sha256")
+            updateBuild = build.takeIf { it > BuildConfig.VERSION_CODE }
+            if (updateBuild != null && !updating) updateText = "A new version of the app is available (build $build)."
         }
     }
 
-    /** Subjects of the published commits this build lacks; empty when up to date. */
-    suspend fun fetchNews(): List<String> = withContext(Dispatchers.IO) {
-        lastUpdateCheck = System.currentTimeMillis()
-        val commit = BuildConfig.COMMIT
-        val latest = JSONObject(String(get("/app/latest.json")))
-        if (commit.isEmpty() || latest.getString("commit") == commit) return@withContext emptyList()
-        val log = latest.getJSONArray("log")
-        (0 until log.length()).map { log.getJSONArray(it) }.takeWhile { it.getString(0) != commit }.map { it.getString(1) }
-    }
-
     // being offline is not worth a toast here; Settings shows it
-    fun checkUpdate() = scope.launch { news = try { fetchNews() } catch (e: Exception) { news } }
+    fun checkUpdate() = scope.launch { try { fetchUpdate() } catch (e: Exception) { lastUpdateCheck = 0 } }
 
-    suspend fun downloadUpdate(): File = withContext(Dispatchers.IO) {
-        val f = File(app.cacheDir, "update.apk")
-        f.writeBytes(get("/app/rhodon.apk"))
-        f
+    /** Download the offered build with progress, check its sha256 and hand it to Android's installer. */
+    fun installUpdate(context: android.content.Context) {
+        if (updating) return
+        updating = true
+        updateText = "Connecting to the update server..."
+        editor?.call("save")
+        scope.launch {
+            try {
+                val f = withContext(Dispatchers.IO) {
+                    val c = open("/app/rhodon.apk")
+                    val total = c.contentLengthLong
+                    val sha = java.security.MessageDigest.getInstance("SHA-256")
+                    val f = File(app.cacheDir, "update.apk")
+                    try {
+                        c.inputStream.use { input ->
+                            f.outputStream().use { out ->
+                                val buf = ByteArray(64 * 1024)
+                                var read = 0L
+                                var shown = 0L
+                                while (true) {
+                                    val n = input.read(buf)
+                                    if (n < 0) break
+                                    out.write(buf, 0, n); sha.update(buf, 0, n); read += n
+                                    if (read - shown > 256 * 1024) {
+                                        shown = read
+                                        val mb = { b: Long -> "%.1f".format(b / 1048576.0) }
+                                        val text = if (total > 0) "Downloading... ${mb(read)} / ${mb(total)} MB" else "Downloading... ${mb(read)} MB"
+                                        withContext(Dispatchers.Main) { updateText = text }
+                                    }
+                                }
+                            }
+                        }
+                    } finally { c.disconnect() }
+                    if (sha.digest().joinToString("") { "%02x".format(it) } != offerSha) throw IllegalStateException("the download is corrupt; try again")
+                    f
+                }
+                updateText = "Downloaded. Confirm the install in the dialog."
+                install(context, f)
+            } catch (e: Exception) {
+                updateText = "Update failed: ${e.message}"
+            } finally {
+                updating = false
+            }
+        }
     }
 }

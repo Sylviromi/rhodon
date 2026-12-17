@@ -237,6 +237,10 @@ private fun Drawer(model: AppModel, onLong: (Target) -> Unit, onAsk: (Ask) -> Un
                 Text("Search notes", color = p.muted)
             }
         }
+        if (model.updateBuild != null) {
+            Spacer(Modifier.height(Gap))
+            UpdateCard(model)
+        }
         Spacer(Modifier.height(Gap))
         Panel(Modifier.weight(1f).fillMaxWidth()) {
             val rows = treeRows(model.files, model.dirs, model.openDirs)

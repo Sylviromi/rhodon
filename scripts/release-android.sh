@@ -6,22 +6,22 @@ RHODON_APP_DEST=${RHODON_APP_DEST-rivy-heart:/var/lib/rhodon/app}
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 
-# the APK reports its commit to the update check, so it must be a committed tree
+# the build number (versionCode) is the commit count, so it must be a committed tree
 [ -z "$(git -C "$ROOT" status --porcelain)" ] || { echo "commit your changes first" >&2; exit 1; }
-RHODON_COMMIT=$(git -C "$ROOT" rev-parse HEAD) "$ROOT/scripts/android.sh" aarch64
+"$ROOT/scripts/android.sh" aarch64
 
 OUT=$ROOT/target/android
-# the app lists every entry newer than its own commit as the changelog
-git -C "$ROOT" log -50 --format='%H%x09%s' | python3 -c '
-import json, sys
-log = [l.rstrip("\n").split("\t", 1) for l in sys.stdin]
-print(json.dumps({"commit": log[0][0], "log": log}))' > "$OUT/latest.json"
+BUILD=$(git -C "$ROOT" rev-list --count HEAD)
+printf '{"build":%s,"abi":"aarch64","sha256":"%s"}\n' "$BUILD" "$(sha256sum "$OUT/rhodon.apk" | cut -d' ' -f1)" > "$OUT/build.json"
+# phones from before build.json read latest.json and offer anything whose commit differs from theirs
+# shortcut: drop once every phone runs a build.json release
+printf '{"commit":"%s","log":[["%s","Updates now come as numbered builds"]]}\n' "$BUILD" "$BUILD" > "$OUT/latest.json"
 
 if [ -n "$RHODON_APP_DEST" ]; then
   HOST=${RHODON_APP_DEST%%:*} DIR=${RHODON_APP_DEST#*:}
   ssh "$HOST" "mkdir -p '$DIR/.upload'"
-  scp "$OUT/rhodon.apk" "$OUT/latest.json" "$HOST:$DIR/.upload/"
-  # swap the APK in before latest.json, so a phone never downloads a half-written or older APK
-  ssh "$HOST" "mv '$DIR/.upload/rhodon.apk' '$DIR/rhodon.apk' && mv '$DIR/.upload/latest.json' '$DIR/latest.json'"
-  echo "published to $RHODON_APP_DEST"
+  scp -q "$OUT/rhodon.apk" "$OUT/build.json" "$OUT/latest.json" "$HOST:$DIR/.upload/"
+  # the APK goes in before build.json, so a phone never fetches a half-written or older APK
+  ssh "$HOST" "chmod 644 '$DIR/.upload/'* && mv '$DIR/.upload/rhodon.apk' '$DIR/rhodon.apk' && mv '$DIR/.upload/build.json' '$DIR/build.json' && mv '$DIR/.upload/latest.json' '$DIR/latest.json'"
+  echo "published build $BUILD to $RHODON_APP_DEST"
 fi

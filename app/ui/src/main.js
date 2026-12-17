@@ -69,7 +69,7 @@ function showIpcError({ cmd, error, message, suppressed }) {
 }
 const reporter = createReporter(showIpcError);
 // the desktop window handles these itself; every vault command goes through `call` (rhodon-session)
-const PLATFORM = new Set(['app_state', 'system_colors', 'open_url', 'read_loose', 'write_loose', 'update_check', 'install_command', 'update_now', 'debug_log']);
+const PLATFORM = new Set(['app_state', 'system_colors', 'open_url', 'read_loose', 'write_loose', 'update_check', 'update_now', 'update_restart', 'debug_log']);
 const backend = (cmd, args) => (PLATFORM.has(cmd) ? T.core.invoke(cmd, args) : T.core.invoke('call', { cmd, args: args ?? {} }));
 const inv = createInvoker(backend, reporter);
 // Fire-and-forget calls: the failure is already reported, don't leak a rejection.
@@ -1045,10 +1045,9 @@ $('btn-settings').onclick = guard(async () => {
       $('s-upd').textContent = 'Checking for updates...';
       try {
         const r = await backend('update_check');
-        const at = r.commit ? ` (${r.commit.slice(0, 7)})` : '';
-        $('s-upd').textContent = r.news.length ? `${r.news.length} new ${r.news.length === 1 ? 'change' : 'changes'} available${at}` : `Up to date${at}`;
-        if (r.news.length) { const cmd = await inv('install_command'); $('s-upd-go').textContent = 'Update'; $('s-upd-go').onclick = () => showUpdate(r.news, cmd); }
-        $('btn-update').hidden = !r.news.length;
+        update = r; $('btn-update').hidden = !r.release;
+        $('s-upd').textContent = r.release ? `Rhodon ${r.current}, ${r.release.tag} is available` : `Rhodon ${r.current}, up to date`;
+        if (r.release) { $('s-upd-go').textContent = 'Update'; $('s-upd-go').onclick = showUpdate; }
       } catch (e) { $('s-upd').textContent = String(e); }
       $('s-upd-go').disabled = false;
     };
@@ -1131,34 +1130,63 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // ---------- updates ----------
-const UPDATE_HINT = 'Pulls from GitHub, rebuilds and restarts Rhodon. Takes a few minutes.';
+// A few times a day the app asks GitHub for the latest release; when it is newer, the title bar
+// shows a download button. Its popup has the release notes, then a progress bar, then the restart.
+let update = null; // { current, release }
+const UPDATE_EVERY = 6 * 3600 * 1000;
 async function checkUpdate() {
   // raw invoke: being offline is not an error worth reporting here; Settings shows it
   const r = await backend('update_check').catch(() => null);
-  $('btn-update').hidden = !r?.news.length;
-  if (!r?.news.length) return;
-  const cmd = await inv('install_command');
-  $('btn-update').onclick = () => showUpdate(r.news, cmd);
+  if (r) update = r;
+  $('btn-update').hidden = !update?.release;
+  return r;
 }
-function showUpdate(news, cmd) {
-  dlg('Update available', `<div class="set-sec">${news.length} new ${news.length === 1 ? 'change' : 'changes'} on GitHub</div><div class="set-group"><ul class="update-list">${news.map((n) => `<li>${esc(n)}</li>`).join('')}</ul></div><div class="set-group" style="margin-top:12px"><div class="set-row"><span><b>Update now</b><small id="u-msg">${UPDATE_HINT}</small></span><button id="u-go">Update</button></div></div><div id="u-err" hidden><div class="set-sec">Update failed</div><div class="set-group"><div class="set-row"><span class="invite-code mono" id="u-log" style="white-space:pre-wrap"></span></div></div><p class="set-note">You can also close Rhodon and run <span class="mono">${esc(cmd)}</span></p></div>`, () => {
-    $('u-go').onclick = async () => {
-      $('u-go').disabled = true; $('u-go').textContent = 'Updating...';
-      $('u-msg').textContent = 'Pulling and building. Rhodon restarts when it is done.';
-      $('u-err').hidden = true;
-      try { await cur?.save?.(); } catch {}
-      await drainWrites();
-      // raw invoke: the failure is shown here with the build log, not in a toast
-      try {
-        await backend('update_now');
-      } catch (e) {
-        $('u-log').textContent = String(e); $('u-err').hidden = false;
-        $('u-go').disabled = false; $('u-go').textContent = 'Try again';
-        $('u-msg').textContent = UPDATE_HINT;
-      }
+// release notes: "- item" lines as bullets, "## heading" lines as small captions
+const notesHtml = (text) => {
+  const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
+  if (!lines.length) return '<p class="muted">A new version of Rhodon is ready.</p>';
+  return lines.map((l) => /^[-*] /.test(l) ? `<li>${esc(l.slice(2))}</li>` : l.startsWith('#') ? `<div class="u-cap">${esc(l.replace(/^#+\s*/, ''))}</div>` : `<p>${esc(l)}</p>`).join('').replace(/(<li>.*?<\/li>)+/g, '<ul>$&</ul>');
+};
+function showUpdate() {
+  const r = update?.release;
+  if (!r) return;
+  modal(`<div class="u-card"><h3 id="u-title">Update available</h3><div class="muted u-sub">Rhodon v${esc(update.current)} to ${esc(r.tag)}</div><div id="u-body"></div><div class="row u-actions" id="u-actions"></div></div>`, (close) => {
+    const offered = (err) => {
+      $('u-title').textContent = 'Update available';
+      $('u-body').innerHTML = `<div class="u-notes">${notesHtml(r.notes)}</div>${err ? `<p class="u-err">Update failed: ${esc(err)}. Try again?</p>` : ''}`;
+      $('u-actions').innerHTML = '<button id="u-later">Later</button><button id="u-go" class="primary">Update</button>';
+      $('u-later').onclick = close;
+      $('u-go').onclick = go;
     };
+    const go = async () => {
+      $('u-title').textContent = `Updating to ${r.tag}`;
+      $('u-body').innerHTML = '<div class="u-bar"><div id="u-fill"></div></div><div class="muted u-size" id="u-size"></div>';
+      $('u-actions').innerHTML = '';
+      const mb = (b) => (b / 1048576).toFixed(1);
+      const total = Math.max(r.size, 1);
+      const off = await T.event.listen('update-progress', (ev) => {
+        if (!$('u-fill')) return;
+        const have = Math.min(ev.payload, total);
+        $('u-fill').style.width = `${(100 * have) / total}%`;
+        $('u-size').textContent = `${mb(have)} / ${mb(total)} MB, ${Math.round((100 * have) / total)}%`;
+      });
+      // raw invoke: the failure shows in this popup, not in a toast
+      try { await backend('update_now', { release: r }); } catch (e) { off(); offered(String(e)); return; }
+      off();
+      $('u-title').textContent = `${r.tag} is installed`;
+      $('u-body').innerHTML = '<p class="muted">Restart Rhodon to switch to it.</p>';
+      $('u-actions').innerHTML = '<button id="u-later">Later</button><button id="u-restart" class="primary">Restart now</button>';
+      $('u-later').onclick = close;
+      $('u-restart').onclick = async () => {
+        try { await cur?.save?.(); } catch {}
+        await drainWrites();
+        backend('update_restart').catch((e) => toast(String(e), { error: true }));
+      };
+    };
+    offered();
   });
 }
+$('btn-update').onclick = showUpdate;
 
 // ---------- status + events ----------
 const NET_ICON = {
@@ -1254,7 +1282,7 @@ async function saveShared({ share: text, subject }) {
   // another file was double-clicked while we run: reload and let app_state route it
   await T.event.listen('launch', async () => { try { await cur?.save?.(); } catch {} location.reload(); });
   // the phone app locks and updates itself
-  if (!embedded) { await lockApp(); checkUpdate(); }
+  if (!embedded) { await lockApp(); checkUpdate(); setInterval(checkUpdate, UPDATE_EVERY); }
   try {
     const st = await inv('app_state');
     if (st.open?.loose) await showLoose(st.open.loose);

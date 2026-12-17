@@ -72,8 +72,11 @@ async fn main() -> Result<()> {
 
 fn open(dir: &std::path::Path) -> anyhow::Result<Vault> {
     let mut v = Vault::open(dir)?;
-    let server = std::env::var("RHODON_SERVER").unwrap_or_else(|_| rhodon_core::SERVER.into());
-    let secret = std::env::var("RHODON_SERVER_SECRET").unwrap_or_else(|_| rhodon_core::SECRET.into());
-    v.set_server(Some(server), Some(secret))?;
+    let (server, secret) = rhodon_core::default_server().unzip();
+    let server = std::env::var("RHODON_SERVER").ok().or(server);
+    let secret = std::env::var("RHODON_SERVER_SECRET").ok().or(secret);
+    if server.is_some() {
+        v.set_server(server, secret)?;
+    }
     Ok(v)
 }

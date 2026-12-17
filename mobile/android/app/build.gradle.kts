@@ -16,10 +16,9 @@ android {
         applicationId = "app.rhodon.notes"
         minSdk = 26
         targetSdk = 36
-        // scripts/release-android.sh passes the commit count, and the commit for the update check
+        // scripts/android.sh passes the commit count (it orders updates) and the app's version
         versionCode = (project.findProperty("rhodonBuild") as String? ?: "1").toInt()
-        versionName = "0.2.0"
-        buildConfigField("String", "COMMIT", "\"${project.findProperty("rhodonCommit") ?: ""}\"")
+        versionName = project.findProperty("rhodonVersion") as String? ?: "dev"
         // one ABI per APK, the one the Rust core was built for
         (project.findProperty("rhodonAbi") as String?)?.let { ndk { abiFilters += it } }
     }

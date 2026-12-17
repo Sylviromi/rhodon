@@ -73,7 +73,6 @@ fun SettingsPage(model: AppModel, activity: MainActivity) {
     var inviteCode by remember { mutableStateOf<String?>(null) }
     var lock by remember { mutableStateOf<Pair<Boolean, Boolean>?>(null) }
     var pinFor by remember { mutableStateOf<Boolean?>(null) }
-    var updating by remember { mutableStateOf(false) }
     var updateMsg by remember { mutableStateOf("") }
     var backup by remember { mutableStateOf<Pair<Boolean, String?>?>(null) }
     LaunchedEffect(Unit) { model.act { model.lockState().let { lock = it.getBoolean("enabled") to it.getBoolean("biometric") } } }
@@ -137,32 +136,16 @@ fun SettingsPage(model: AppModel, activity: MainActivity) {
             }
             Section("Updates")
             Group {
-                val news = model.news
                 SetRow(
-                    if (news.isEmpty()) "Up to date" else "${news.size} new ${if (news.size == 1) "change" else "changes"}",
-                    updateMsg.ifEmpty { "Build ${BuildConfig.VERSION_CODE}, ${BuildConfig.COMMIT.take(7).ifEmpty { "dev" }}" },
+                    if (model.updateBuild == null) "Up to date" else "Build ${model.updateBuild} is available",
+                    updateMsg.ifEmpty { "Version ${BuildConfig.VERSION_NAME}, build ${BuildConfig.VERSION_CODE}" },
                     Icons.download,
-                    onClick = { model.act { updateMsg = "Checking..."; model.news = model.fetchNews(); updateMsg = "" } },
+                    onClick = { model.act { updateMsg = "Checking..."; try { model.fetchUpdate(); updateMsg = "" } catch (e: Exception) { updateMsg = "Could not reach the update server" } } },
                 )
-                if (news.isNotEmpty()) {
-                    Divider()
-                    Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        for (n in news.take(12)) Text(n, color = p.muted, fontSize = 13.sp)
-                    }
-                    Divider()
-                    SetRow(if (updating) "Downloading..." else "Update now", "Downloads the new version and opens the Android installer", onClick = {
-                        if (!updating) model.act {
-                            updating = true
-                            try {
-                                model.editor?.call("save")
-                                install(activity, model.downloadUpdate())
-                                updateMsg = "Confirm the install in the Android prompt"
-                            } finally {
-                                updating = false
-                            }
-                        }
-                    })
-                }
+            }
+            if (model.updateBuild != null) {
+                Spacer(Modifier.height(Gap))
+                UpdateCard(model)
             }
         }
     }

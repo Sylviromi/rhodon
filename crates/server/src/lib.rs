@@ -34,13 +34,13 @@ pub fn open_db(path: &str) -> Result<Connection> {
     Ok(c)
 }
 
-/// `app_dir` holds the Android release (latest.json, rhodon.apk) that phones update from.
+/// `app_dir` holds the Android release (build.json, rhodon.apk) that phones update from.
 pub async fn serve(listener: tokio::net::TcpListener, db: Connection, create_secret: Option<String>, app_dir: Option<std::path::PathBuf>) -> Result<()> {
     let app = Arc::new(App { create_secret, db: Mutex::new(db), hubs: Mutex::new(HashMap::new()) });
     let mut router = Router::new().route("/ws", get(upgrade)).with_state(app);
     if let Some(dir) = app_dir {
         // fixed names only, so no request can reach any other file
-        for (name, mime) in [("latest.json", "application/json"), ("rhodon.apk", "application/vnd.android.package-archive")] {
+        for (name, mime) in [("build.json", "application/json"), ("latest.json", "application/json"), ("rhodon.apk", "application/vnd.android.package-archive")] {
             let path = dir.join(name);
             router = router.route(
                 &format!("/app/{name}"),

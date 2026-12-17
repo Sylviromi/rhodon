@@ -1,0 +1,75 @@
+# Pushes to main: tests + release build, which also fills the build cache.
+# Tags like v0.3.0 (matching app/src-tauri/Cargo.toml) additionally publish a release;
+# installed apps offer it in the title bar.
+# Tag runs may only restore caches saved on main, hence the main builds.
+# The default sync server comes from the repository secrets RHODON_SERVER and
+# RHODON_SERVER_SECRET (crates/core/build.rs), never from the source.
+name: release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    # Oldest supported runner: the binary then runs on glibc >= 2.35.
+    runs-on: ubuntu-22.04
+    env:
+      RHODON_SERVER: ${{ secrets.RHODON_SERVER }}
+      RHODON_SERVER_SECRET: ${{ secrets.RHODON_SERVER_SECRET }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check the tag matches the app version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          version=$(grep -m1 '^version' app/src-tauri/Cargo.toml | cut -d'"' -f2)
+          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME != v$version"; exit 1; }
+
+      - name: Release notes from CHANGELOG.md
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          awk -v tag="$GITHUB_REF_NAME" '$0 ~ "^## " tag "( |$)" {f=1; next} /^## /{f=0} f' CHANGELOG.md > notes.md
+          grep -q '[^[:space:]]' notes.md || { echo "CHANGELOG.md has no '## $GITHUB_REF_NAME' section"; exit 1; }
+
+      - name: Build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config build-essential libwebkit2gtk-4.1-dev libgtk-3-dev \
+            librsvg2-dev libayatana-appindicator3-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/ui/package-lock.json
+      - name: Web UI
+        working-directory: app/ui
+        run: npm ci && npm test && npm run build
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: linux-release
+
+      # Release-mode tests share compiled dependencies with the build below.
+      - run: cargo test --release --workspace
+      - run: cargo build --release -p rhodon-app
+
+      - name: Package
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          mkdir -p dist/rhodon
+          cp target/release/rhodon-app dist/rhodon/rhodon
+          cp app/src-tauri/icons/icon.png dist/rhodon/rhodon.png
+          tar -C dist -czf rhodon-x86_64-linux.tar.gz rhodon
+
+      - name: Publish
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" rhodon-x86_64-linux.tar.gz --notes-file notes.md

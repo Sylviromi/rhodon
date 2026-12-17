@@ -29,7 +29,9 @@ fn set_vault_dir(dir: &Path) -> Result<PathBuf> {
 
 fn open(dir: &Path) -> Result<Vault> {
     let mut v = Vault::open(dir).context("agent vault missing: run `rhodon-mcp init` once")?;
-    v.set_server(Some(rhodon_core::SERVER.into()), Some(rhodon_core::SECRET.into()))?;
+    if let Some((server, secret)) = rhodon_core::default_server() {
+        v.set_server(Some(server), Some(secret))?;
+    }
     Ok(v)
 }
 
@@ -198,7 +200,8 @@ async fn main() -> Result<()> {
     if a.get(1).map(String::as_str) == Some("init") {
         let dir = a.get(2).map(|d| set_vault_dir(Path::new(d))).transpose()?.unwrap_or_else(vault_dir);
         std::fs::create_dir_all(&dir)?;
-        let mut v = Vault::create(&dir, Some(rhodon_core::SERVER.into()), Some(rhodon_core::SECRET.into()))?;
+        let (server, secret) = rhodon_core::default_server().unzip();
+        let mut v = Vault::create(&dir, server, secret)?;
         v.scan_disk()?;
         let inv = v.invite()?;
         sync(&v.shared(), Mode::Once, &|_| {}).await?;
@@ -210,7 +213,9 @@ async fn main() -> Result<()> {
         let dir = a.get(3).map(|d| set_vault_dir(Path::new(d))).transpose()?.unwrap_or_else(vault_dir);
         std::fs::create_dir_all(&dir)?;
         let mut v = Vault::join(&dir, inv)?;
-        v.set_server(Some(rhodon_core::SERVER.into()), Some(rhodon_core::SECRET.into()))?;
+        if let Some((server, secret)) = rhodon_core::default_server() {
+            v.set_server(Some(server), Some(secret))?;
+        }
         sync(&v.shared(), Mode::Once, &|_| {}).await?;
         println!("joined; agent vault at {}", dir.display());
         return Ok(());
