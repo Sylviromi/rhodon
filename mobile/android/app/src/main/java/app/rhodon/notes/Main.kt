@@ -1,10 +1,10 @@
 package app.rhodon.notes
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -43,6 +43,7 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -52,8 +53,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
@@ -61,7 +68,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.zIndex
 import kotlin.math.abs
+
+private val EdgeSwipeWidth = 24.dp
+private val EdgeSwipeOpenThreshold = 48.dp
 
 /** What a long press or the note menu acts on. */
 private sealed interface Target {
@@ -88,23 +99,43 @@ fun MainScreen(model: AppModel, activity: MainActivity) {
 
     ModalNavigationDrawer(
         drawerState = drawer,
+        gesturesEnabled = model.drawerOpen,
         drawerContent = {
             ModalDrawerSheet(drawerContainerColor = p.crust, drawerShape = RoundedCornerShape(0.dp), modifier = Modifier.width(320.dp)) {
                 Drawer(model, onLong = { target = it }, onAsk = { ask = it })
             }
         },
     ) {
-        Column(Modifier.fillMaxSize().background(p.crust).systemBarsPadding().imePadding().padding(Gap)) {
-            TopBar(model, onRename = { files -> files?.let { f -> ask = Ask("Rename or move", f.path.removeSuffix(".md"), "Rename") { model.rename(f, it) } } },
-                onMenu = { target = it }, onLinks = { model.act { links = model.backlinks() } })
-            Spacer(Modifier.height(Gap))
-            Panel(Modifier.weight(1f).fillMaxWidth(), color = p.bg) {
-                EditorView(editor, Modifier.fillMaxSize())
-            }
-            // above the keyboard while writing; gone with the keyboard, however it was closed
-            if (WindowInsets.isImeVisible && model.pages.isEmpty() && !model.drawerOpen && !model.preview && ask == null) {
+        Box(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().background(p.crust).systemBarsPadding().imePadding().padding(Gap)) {
+                TopBar(model, onRename = { files -> files?.let { f -> ask = Ask("Rename", f.name, "Rename") { model.rename(f, it) } } },
+                    onMenu = { target = it }, onLinks = { model.act { links = model.backlinks() } })
                 Spacer(Modifier.height(Gap))
-                FormatBar(model)
+                Panel(Modifier.weight(1f).fillMaxWidth(), color = p.bg) {
+                    EditorView(editor, Modifier.fillMaxSize())
+                }
+                // above the keyboard while writing; gone with the keyboard, however it was closed
+                if (WindowInsets.isImeVisible && model.pages.isEmpty() && !model.drawerOpen && !model.preview && ask == null) {
+                    Spacer(Modifier.height(Gap))
+                    FormatBar(model)
+                }
+            }
+            if (!model.drawerOpen) {
+                // only this edge strip opens the drawer on swipe; a cancelled (mostly vertical) drag here falls through to scrolling
+                Box(
+                    Modifier.align(Alignment.CenterStart).fillMaxHeight().width(EdgeSwipeWidth)
+                        .pointerInput(Unit) {
+                            var dragged = 0f
+                            detectHorizontalDragGestures(
+                                onDragStart = { dragged = 0f },
+                                onHorizontalDrag = { change, amount ->
+                                    dragged += amount
+                                    if (dragged > EdgeSwipeOpenThreshold.toPx()) model.drawerOpen = true
+                                    change.consume()
+                                },
+                            )
+                        },
+                )
             }
         }
     }
@@ -133,7 +164,7 @@ private fun TopBar(model: AppModel, onRename: (NoteFile?) -> Unit, onMenu: (Targ
             if (file != null) Box {
                 IconBtn(Icons.more, "More") { menu = true }
                 DropdownMenu(menu, { menu = false }, containerColor = p.panel) {
-                    DropdownMenuItem({ Text("Rename or move") }, { menu = false; onRename(file) }, leadingIcon = { Icon(Icons.edit, null) })
+                    DropdownMenuItem({ Text("Rename") }, { menu = false; onRename(file) }, leadingIcon = { Icon(Icons.edit, null) })
                     DropdownMenuItem({ Text("Linked from") }, { menu = false; onLinks() }, leadingIcon = { Icon(Icons.link, null) })
                     DropdownMenuItem({ Text("Version history") }, { menu = false; model.showHistory(file) }, leadingIcon = { Icon(Icons.history, null) })
                     DropdownMenuItem({ Text("Delete", color = p.red) }, { menu = false; model.delete(file) }, leadingIcon = { Icon(Icons.delete, null, tint = p.red) })
@@ -214,7 +245,6 @@ private fun folderColor(name: String, p: Palette): Color {
     return Color.hsl(hue, 0.45f, if (p.dark) 0.7f else 0.42f)
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Drawer(model: AppModel, onLong: (Target) -> Unit, onAsk: (Ask) -> Unit) {
     val p = LocalPalette.current
@@ -245,15 +275,48 @@ private fun Drawer(model: AppModel, onLong: (Target) -> Unit, onAsk: (Ask) -> Un
         Panel(Modifier.weight(1f).fillMaxWidth()) {
             val rows = treeRows(model.files, model.dirs, model.openDirs)
             if (rows.isEmpty()) Text("No notes yet", Modifier.padding(16.dp), color = p.muted)
+            // Window-space bounds of each visible row, kept up to date so a drag can tell which row it is over.
+            val rowBounds = remember { mutableStateMapOf<String, Rect>() }
+            var dragging by remember { mutableStateOf<TreeRow?>(null) }
+            var dragOffset by remember { mutableStateOf(Offset.Zero) }
+            var hoverPath by remember { mutableStateOf<String?>(null) }
             LazyColumn(Modifier.fillMaxSize().padding(vertical = 6.dp)) {
                 items(rows, key = { it.path + (it.file?.id ?: "/") }) { r ->
                     val on = r.file != null && r.file.id == model.noteId
+                    val isDragged = dragging?.path == r.path
                     Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 6.dp).clip(RoundedCornerShape(9.dp)).background(if (on) p.accentBg else Color.Transparent)
-                            .combinedClickable(
-                                onClick = { if (r.file != null) model.open(r.file) else model.toggleDir(r.path) },
-                                onLongClick = { onLong(if (r.file != null) Target.Note(r.file) else Target.Folder(r.path)) },
-                            )
+                        Modifier.fillMaxWidth()
+                            .onGloballyPositioned { rowBounds[r.path] = it.boundsInWindow() }
+                            .zIndex(if (isDragged) 1f else 0f)
+                            .graphicsLayer { if (isDragged) { translationX = dragOffset.x; translationY = dragOffset.y; shadowElevation = 12f; alpha = 0.92f } }
+                            .padding(horizontal = 6.dp).clip(RoundedCornerShape(9.dp))
+                            .background(if (isDragged) p.panel else if (hoverPath == r.path) p.accentBg else if (on) p.accentBg else Color.Transparent)
+                            .clickable { if (r.file != null) model.open(r.file) else model.toggleDir(r.path) }
+                            .pointerInput(r.path) {
+                                // shortcut: hover uses the row's centre plus the drag delta, not the exact finger position; fine at this row height
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = { dragging = r; dragOffset = Offset.Zero; hoverPath = null },
+                                    onDrag = { change, amount ->
+                                        change.consume()
+                                        dragOffset += amount
+                                        val y = (rowBounds[r.path]?.center?.y ?: 0f) + dragOffset.y
+                                        hoverPath = rowBounds.entries.firstOrNull { (k, b) -> k != r.path && y in b.top..b.bottom }?.key
+                                    },
+                                    onDragEnd = {
+                                        val destRow = hoverPath?.let { h -> rows.firstOrNull { it.path == h } }
+                                        val destDir = if (destRow != null) (destRow.file?.dir ?: destRow.path) else null
+                                        if (destDir != null) {
+                                            if (r.file != null) {
+                                                if (destDir != r.file.dir) model.move(r.file, destDir)
+                                            } else if (destDir != r.path && destDir != r.path.substringBeforeLast('/', "") && !destDir.startsWith("${r.path}/")) {
+                                                model.moveDir(r.path, destDir)
+                                            }
+                                        }
+                                        dragging = null; dragOffset = Offset.Zero; hoverPath = null
+                                    },
+                                    onDragCancel = { dragging = null; dragOffset = Offset.Zero; hoverPath = null },
+                                )
+                            }
                             .padding(start = 10.dp + 16.dp * r.depth, end = 10.dp, top = 10.dp, bottom = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -261,6 +324,7 @@ private fun Drawer(model: AppModel, onLong: (Target) -> Unit, onAsk: (Ask) -> Un
                         Icon(icon, null, Modifier.size(19.dp), tint = if (r.file != null) p.muted else folderColor(r.name, p))
                         Spacer(Modifier.width(12.dp))
                         Text(r.name, Modifier.weight(1f), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal)
+                        IconBtn(Icons.more, "Options", tint = p.muted, size = 18.dp) { onLong(if (r.file != null) Target.Note(r.file) else Target.Folder(r.path)) }
                     }
                 }
             }
@@ -289,14 +353,14 @@ private fun ItemSheet(model: AppModel, t: Target, onAsk: (Ask) -> Unit, onClose:
                 SetRow(label, icon = icon, titleColor = color, onClick = { onClose(); fn() })
             when (t) {
                 is Target.Note -> {
-                    item("Rename or move", Icons.edit) { onAsk(Ask("Rename or move", t.f.path.removeSuffix(".md"), "Rename") { model.rename(t.f, it) }) }
+                    item("Rename", Icons.edit) { onAsk(Ask("Rename", t.f.name, "Rename") { model.rename(t.f, it) }) }
                     item("Version history", Icons.history) { model.showHistory(t.f) }
                     item("Delete", Icons.delete, p.red) { model.delete(t.f) }
                 }
                 is Target.Folder -> {
                     item("New note here", Icons.add) { model.newNote(t.path) }
                     item("New folder here", Icons.newFolder) { onAsk(Ask("New folder in ${t.path}", "", "Create") { model.newFolder("${t.path}/${it.trim('/')}") }) }
-                    item("Rename or move", Icons.edit) { onAsk(Ask("Rename or move folder", t.path, "Rename") { model.renameDir(t.path, it) }) }
+                    item("Rename", Icons.edit) { onAsk(Ask("Rename folder", t.path.substringAfterLast('/'), "Rename") { model.renameDir(t.path, it) }) }
                     item("Delete folder and its notes", Icons.delete, p.red) { model.deleteDir(t.path) }
                 }
             }

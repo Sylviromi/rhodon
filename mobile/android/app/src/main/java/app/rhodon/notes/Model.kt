@@ -239,17 +239,36 @@ class AppModel(private val app: Rhodon) {
         refreshFiles()
     }
 
-    /** The name typed may include folders ("ideas/new name"); without any, the note stays in its folder. */
+    /** Renames within the current folder; drag the row in the drawer to move it to another folder. */
     fun rename(f: NoteFile, typed: String) = act {
-        val t = typed.trim().removeSuffix(".md")
-        if (t.isEmpty()) return@act
-        val path = (if ('/' in t || f.dir.isEmpty()) t else "${f.dir}/$t") + ".md"
+        val name = typed.trim().removeSuffix(".md").substringAfterLast('/')
+        if (name.isEmpty()) return@act
+        val path = (if (f.dir.isEmpty()) name else "${f.dir}/$name") + ".md"
         if (path != f.path) call("rename_file", JSONObject().put("id", f.id).put("path", path))
         refreshFiles()
     }
 
-    fun renameDir(from: String, to: String) = act {
-        call("rename_dir", JSONObject().put("from", from).put("to", to.trim('/')))
+    /** Moves a note into [destDir], dragged there in the drawer; keeps its name. */
+    fun move(f: NoteFile, destDir: String) = act {
+        val path = (if (destDir.isEmpty()) f.name else "$destDir/${f.name}") + ".md"
+        if (path != f.path) call("rename_file", JSONObject().put("id", f.id).put("path", path))
+        refreshFiles()
+    }
+
+    fun renameDir(from: String, typed: String) = act {
+        val name = typed.trim('/').substringAfterLast('/')
+        if (name.isEmpty()) return@act
+        val parent = from.substringBeforeLast('/', "")
+        val to = if (parent.isEmpty()) name else "$parent/$name"
+        if (to != from) call("rename_dir", JSONObject().put("from", from).put("to", to))
+        refreshFiles()
+    }
+
+    /** Moves a folder into [destParent], dragged there in the drawer; keeps its name. */
+    fun moveDir(from: String, destParent: String) = act {
+        val name = from.substringAfterLast('/')
+        val to = if (destParent.isEmpty()) name else "$destParent/$name"
+        if (to != from) call("rename_dir", JSONObject().put("from", from).put("to", to))
         refreshFiles()
     }
 
