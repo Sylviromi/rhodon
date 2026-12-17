@@ -68,8 +68,11 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.compose.ui.zIndex
 import kotlin.math.abs
 
@@ -124,11 +127,18 @@ fun MainScreen(model: AppModel, activity: MainActivity) {
             }
             if (!model.drawerOpen) {
                 val view = LocalView.current
-                // Android's own back-gesture area claims this same edge strip, so it never reaches us unless excluded.
-                DisposableEffect(Unit) { onDispose { view.systemGestureExclusionRects = emptyList() } }
+                val density = LocalDensity.current
+                // the strip must be at least as wide as Android's own back-gesture area, or that area
+                // always wins the touch before our exclusion rect (set below) can even apply
+                var edgeWidth by remember { mutableStateOf(EdgeSwipeWidth) }
+                DisposableEffect(Unit) {
+                    val inset = ViewCompat.getRootWindowInsets(view)?.getInsets(WindowInsetsCompat.Type.systemGestures())?.left ?: 0
+                    with(density) { if (inset.toDp() > edgeWidth) edgeWidth = inset.toDp() + 8.dp }
+                    onDispose { view.systemGestureExclusionRects = emptyList() }
+                }
                 // only this edge strip opens the drawer on swipe; a cancelled (mostly vertical) drag here falls through to scrolling
                 Box(
-                    Modifier.align(Alignment.CenterStart).fillMaxHeight().width(EdgeSwipeWidth)
+                    Modifier.align(Alignment.CenterStart).fillMaxHeight().width(edgeWidth)
                         .onGloballyPositioned { c ->
                             val b = c.boundsInWindow()
                             view.systemGestureExclusionRects = listOf(android.graphics.Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt()))
@@ -259,13 +269,10 @@ private fun Drawer(model: AppModel, onLong: (Target) -> Unit, onAsk: (Ask) -> Un
     val p = LocalPalette.current
     Column(Modifier.fillMaxHeight().systemBarsPadding().padding(Gap)) {
         Panel(Modifier.fillMaxWidth()) {
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(model.vaultName, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Spacer(Modifier.height(4.dp))
-                    Pill(netLabel(model.net), fg = netColor(model.net, p), bg = p.bg)
-                }
-                IconBtn(Icons.vaults, "Vaults", tint = p.muted) { model.pages.add(Page.Vaults) }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(model.vaultName, Modifier.weight(1f, fill = false), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.width(8.dp))
+                Pill(netLabel(model.net), fg = netColor(model.net, p), bg = p.bg)
             }
         }
         Spacer(Modifier.height(Gap))
@@ -341,6 +348,7 @@ private fun Drawer(model: AppModel, onLong: (Target) -> Unit, onAsk: (Ask) -> Un
         Spacer(Modifier.height(Gap))
         Panel(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().padding(4.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                IconBtn(Icons.vaults, "Vaults", tint = p.muted) { model.pages.add(Page.Vaults) }
                 IconBtn(Icons.add, "New note") { model.newNote() }
                 IconBtn(Icons.newFolder, "New folder") { onAsk(Ask("New folder", "", "Create") { model.newFolder(it) }) }
                 IconBtn(Icons.settings, "Settings") { model.pages.add(Page.Settings) }
