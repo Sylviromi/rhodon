@@ -24,6 +24,11 @@ struct Handle {
     tasks: Vec<tokio::task::JoinHandle<()>>,
 }
 
+/// host:port of the sync server, which also serves the phone app's updates over plain HTTP.
+pub fn server_host() -> String {
+    rhodon_core::SERVER.trim_start_matches("ws://").split('/').next().unwrap_or_default().to_string()
+}
+
 pub struct Session {
     /// Where the app keeps its own small files: last vault, known vaults, lock.
     config: PathBuf,

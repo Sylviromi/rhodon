@@ -33,3 +33,12 @@ export const toggleBullet = lineEdit((t) => {
   const m = /^\s*[-*+] (\[[ xX]\] )?/.exec(t);
   return m ? [indent, m[0].length, ''] : [indent, indent, '- '];
 });
+
+// Add or remove a line prefix such as "> " (kept after the indent).
+const togglePrefix = (re, add) => lineEdit((t) => {
+  const indent = /^\s*/.exec(t)[0].length;
+  const m = re.exec(t.slice(indent));
+  return m ? [indent, indent + m[0].length, ''] : [indent, indent, add];
+});
+export const toggleQuote = togglePrefix(/^> ?/, '> ');
+export const toggleNumbered = togglePrefix(/^\d+[.)] /, '1. ');

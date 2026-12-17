@@ -1,0 +1,424 @@
+package app.rhodon.notes
+
+import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+
+enum class Screen { Loading, Welcome, Main }
+
+/** Full-screen pages that slide over the editor, which stays loaded underneath. */
+enum class Page { Settings, Themes, Vaults, Trash, Search, NewVault }
+
+data class NoteFile(val id: String, val path: String) {
+    val name get() = path.substringAfterLast('/').removeSuffix(".md")
+    val dir get() = path.substringBeforeLast('/', "")
+}
+
+data class Loose(val uri: Uri, val name: String)
+data class Line(val n: Int, val text: String)
+data class Hit(val id: String, val path: String, val lines: List<Line>, val count: Int)
+data class Trashed(val key: String, val path: String, val deletedAt: Long)
+data class VaultRow(val name: String, val path: String, val active: Boolean, val missing: Boolean)
+data class Toast(val text: String, val error: Boolean = false, val action: Pair<String, () -> Unit>? = null)
+
+/** A JSON string literal's text. */
+fun unquote(json: String): String = JSONArray("[$json]").getString(0)
+
+/** The app's state and every action on it. Lives as long as the process (see [Rhodon]). */
+class AppModel(private val app: Rhodon) {
+    val core get() = app.core
+    private val prefs = app.getSharedPreferences("rhodon", 0)
+    private val scope = MainScope()
+    var editor: Editor? = null
+
+    var screen by mutableStateOf(Screen.Loading)
+    val pages = mutableStateListOf<Page>()
+    var welcomeError by mutableStateOf("")
+    var vaultPath by mutableStateOf("")
+    var files by mutableStateOf(listOf<NoteFile>())
+    var dirs by mutableStateOf(listOf<String>())
+    /** "on", "wait", "local" or "off", with the reason when offline. */
+    var net by mutableStateOf("wait")
+    var netMsg by mutableStateOf("")
+    var noteId by mutableStateOf("")
+    var title by mutableStateOf("")
+    var preview by mutableStateOf(false)
+    var loose by mutableStateOf<Loose?>(null)
+    var locked by mutableStateOf(false)
+    var toast by mutableStateOf<Toast?>(null)
+    var drawerOpen by mutableStateOf(false)
+    var news by mutableStateOf<List<String>>(emptyList())
+    /** Folders shown open in the drawer. */
+    var openDirs by mutableStateOf(prefs.getStringSet("open", emptySet())!!.toSet())
+
+    fun toggleDir(d: String) {
+        openDirs = if (d in openDirs) openDirs - d else openDirs + d
+        prefs.edit().putStringSet("open", openDirs).apply()
+    }
+
+    /** The page answered ready since it last loaded. */
+    var ready = false
+    /** Text shared into the app, kept until the editor can take it. */
+    var pendingShare: Pair<String, String>? = null
+        set(v) {
+            field = v
+            deliverShare()
+        }
+
+    private fun deliverShare() {
+        val (text, subject) = pendingShare ?: return
+        if (!ready || screen != Screen.Main) return
+        pendingShare = null
+        share(text, subject)
+    }
+
+    // settings; the theme is kept here so the first frame already has its colours,
+    // the rest lives in the page's localStorage like on the desktop
+    var themeName by mutableStateOf(prefs.getString("theme", "system")!!)
+    var systemDark by mutableStateOf(true)
+    var spellcheck by mutableStateOf(true)
+    var avatar by mutableStateOf("raccoon")
+    var userName by mutableStateOf("")
+
+    val vaultName get() = vaultPath.substringAfterLast('/')
+
+    fun themeColors(name: String = themeName): ThemeColors =
+        Themes.load(app)[name] ?: Themes.system(app, systemDark)
+
+    val palette: Palette get() = palette(themeColors())
+
+    /** One session command on the Rust core, off the main thread. */
+    suspend fun call(cmd: String, args: JSONObject = JSONObject()): String = withContext(Dispatchers.IO) { core.call(cmd, args.toString()) }
+
+    /** Run an action; a failure shows as a toast. */
+    fun act(block: suspend () -> Unit): Job = scope.launch {
+        try {
+            block()
+        } catch (e: Exception) {
+            toast(e.message ?: "Something went wrong", error = true)
+        }
+    }
+
+    fun toast(text: String, error: Boolean = false, action: Pair<String, () -> Unit>? = null) {
+        toast = Toast(text, error, action)
+    }
+
+    fun start() = act {
+        locked = JSONObject(call("lock_state")).getBoolean("enabled")
+        val st = JSONObject(call("app_state"))
+        val vault = st.optJSONObject("vault")
+        if (vault == null) {
+            welcomeError = st.optJSONObject("error")?.optString("message") ?: ""
+            screen = Screen.Welcome
+        } else {
+            vaultPath = vault.getString("path")
+            if (vault.isNull("server")) net = "local"
+            refreshFiles()
+            screen = Screen.Main
+        }
+        checkUpdate()
+    }
+
+    suspend fun refreshFiles() {
+        val list = JSONArray(call("list_files"))
+        files = (0 until list.length()).map { list.getJSONObject(it) }.map { NoteFile(it.getString("id"), it.getString("path")) }.sortedBy { it.path.lowercase() }
+        val d = JSONArray(call("list_dirs"))
+        dirs = (0 until d.length()).map { d.getString(it) }
+    }
+
+    private var filesJob: Job? = null
+
+    fun onEvent(name: String, payload: String) {
+        editor?.js("window.__rhEvent&&__rhEvent(${JSONObject.quote(name)},$payload)")
+        when (name) {
+            "net" -> JSONObject(payload).let {
+                net = if (it.getString("state") == "online") "on" else "off"
+                netMsg = it.optString("msg")
+            }
+            "doc-update" -> if (JSONObject(payload).getString("id") == "manifest") {
+                // a burst of manifest changes (an import, a sync after days offline) reloads the list once
+                filesJob?.cancel()
+                filesJob = act { delay(150); refreshFiles() }
+            }
+        }
+    }
+
+    // ---- the editor ----
+
+    fun noteShown(id: String, text: String) {
+        noteId = id
+        title = text
+    }
+
+    /** The page loaded: hand it the settings that live on this side, and read the ones it keeps. */
+    fun editorReady() {
+        val e = editor ?: return
+        ready = true
+        e.web.evaluateJavascript("JSON.stringify({s: JSON.parse(localStorage.getItem('settings') || '{}'), name: localStorage.getItem('name')})") { raw ->
+            val o = JSONObject(unquote(raw))
+            val s = o.getJSONObject("s")
+            spellcheck = s.optBoolean("spellcheck", true)
+            avatar = s.optString("avatar", "raccoon")
+            userName = o.optString("name")
+            if (!prefs.contains("theme") && s.has("theme")) setTheme(s.getString("theme"))
+        }
+        e.call("systemColors", Themes.system(app, systemDark).map { it.hex() })
+        e.call("setting", "theme", themeName)
+        e.call("preview", preview)
+        deliverShare()
+    }
+
+    fun open(f: NoteFile) {
+        drawerOpen = false
+        pages.clear()
+        editor?.call("open", f.id)
+    }
+
+    fun showPreview(on: Boolean) {
+        preview = on
+        editor?.call("preview", on)
+    }
+
+    fun format(cmd: String) = editor?.call("format", cmd)
+
+    fun setTheme(name: String) {
+        themeName = name
+        prefs.edit().putString("theme", name).apply()
+        editor?.call("setting", "theme", name)
+    }
+
+    fun systemDarkChanged(dark: Boolean) {
+        systemDark = dark
+        editor?.call("systemColors", Themes.system(app, dark).map { it.hex() })
+    }
+
+    fun setSetting(key: String, value: Any) {
+        when (key) {
+            "spellcheck" -> spellcheck = value as Boolean
+            "avatar" -> avatar = value as String
+            "name" -> userName = value as String
+        }
+        editor?.call("setting", key, value)
+    }
+
+    // ---- notes and folders ----
+
+    private fun uniquePath(dir: String, name: String): String {
+        val taken = files.map { it.path.lowercase() }.toSet()
+        val base = if (dir.isEmpty()) name else "$dir/$name"
+        var n = 1
+        var p = "$base.md"
+        while (p.lowercase() in taken) p = "$base ${++n}.md"
+        return p
+    }
+
+    fun newNote(dir: String = "") = act {
+        val id = unquote(call("create_file", JSONObject().put("path", uniquePath(dir, "Untitled"))))
+        refreshFiles()
+        files.firstOrNull { it.id == id }?.let { open(it) }
+    }
+
+    fun newFolder(path: String) = act {
+        call("create_dir", JSONObject().put("path", path.trim('/')))
+        refreshFiles()
+    }
+
+    /** The name typed may include folders ("ideas/new name"); without any, the note stays in its folder. */
+    fun rename(f: NoteFile, typed: String) = act {
+        val t = typed.trim().removeSuffix(".md")
+        if (t.isEmpty()) return@act
+        val path = (if ('/' in t || f.dir.isEmpty()) t else "${f.dir}/$t") + ".md"
+        if (path != f.path) call("rename_file", JSONObject().put("id", f.id).put("path", path))
+        refreshFiles()
+    }
+
+    fun renameDir(from: String, to: String) = act {
+        call("rename_dir", JSONObject().put("from", from).put("to", to.trim('/')))
+        refreshFiles()
+    }
+
+    /** Delete, then offer Undo: what went to the trash comes back. */
+    private suspend fun deleteWithUndo(cmd: String, args: JSONObject, label: String) {
+        val before = trash().map { it.key }.toSet()
+        call(cmd, args)
+        refreshFiles()
+        val keys = trash().map { it.key }.filter { it !in before }
+        if (keys.isEmpty()) return
+        toast("Deleted $label", action = "Undo" to {
+            act {
+                for (k in keys) call("restore_trash", JSONObject().put("key", k))
+                refreshFiles()
+            }
+        })
+    }
+
+    fun delete(f: NoteFile) = act { deleteWithUndo("delete_file", JSONObject().put("id", f.id), f.name) }
+    fun deleteDir(d: String) = act { deleteWithUndo("delete_dir", JSONObject().put("path", d), d) }
+
+    suspend fun search(q: String): List<Hit> {
+        val a = JSONArray(call("search", JSONObject().put("q", q)))
+        return (0 until a.length()).map { a.getJSONObject(it) }.map { h ->
+            val l = h.getJSONArray("lines")
+            Hit(h.getString("id"), h.getString("path"), (0 until l.length()).map { l.getJSONObject(it) }.map { Line(it.getInt("n"), it.getString("t")) }, h.getInt("count"))
+        }
+    }
+
+    suspend fun backlinks(): List<Hit> {
+        val path = files.firstOrNull { it.id == noteId }?.path ?: return emptyList()
+        val a = JSONArray(call("backlinks", JSONObject().put("path", path)))
+        return (0 until a.length()).map { a.getJSONObject(it) }.map { h ->
+            val l = h.getJSONArray("lines")
+            Hit(h.getString("id"), h.getString("path"), (0 until l.length()).map { l.getJSONObject(it) }.map { Line(it.getInt("n"), it.getString("t")) }, l.length())
+        }
+    }
+
+    suspend fun trash(): List<Trashed> {
+        val a = JSONArray(call("list_trash"))
+        return (0 until a.length()).map { a.getJSONObject(it) }.map { Trashed(it.getString("key"), it.getString("path"), it.getLong("deleted_at")) }
+    }
+
+    // ---- vaults ----
+
+    suspend fun vaults(): List<VaultRow> {
+        val a = JSONArray(call("list_vaults"))
+        return (0 until a.length()).map { a.getJSONObject(it) }.map {
+            VaultRow(it.optString("name"), it.getString("path"), it.getBoolean("active"), it.getBoolean("missing"))
+        }
+    }
+
+    /** Create a vault, or join one when an invite is given; the editor then loads it. */
+    suspend fun makeVault(name: String, invite: String?) {
+        val main = unquote(call("default_dir"))
+        val args = JSONObject().put("main", main).put("name", name)
+        if (invite.isNullOrBlank()) call("create_vault", args) else call("join_vault", args.put("invite", invite.trim()))
+        vaultOpened()
+    }
+
+    fun switchVault(path: String) = act {
+        call("switch_vault", JSONObject().put("path", path))
+        vaultOpened()
+    }
+
+    private suspend fun vaultOpened() {
+        val st = JSONObject(call("app_state"))
+        vaultPath = st.getJSONObject("vault").getString("path")
+        net = "wait"
+        noteId = ""
+        title = ""
+        pages.clear()
+        refreshFiles()
+        if (screen == Screen.Main) editor?.reload() else screen = Screen.Main
+    }
+
+    suspend fun inviteName(invite: String): String? =
+        call("invite_name", JSONObject().put("invite", invite.trim())).let { if (it == "null") null else unquote(it) }
+
+    suspend fun invite(): String = unquote(call("invite"))
+
+    // ---- files from other apps ----
+
+    fun openLoose(uri: Uri, name: String) {
+        loose = Loose(uri, name)
+        noteId = ""
+        title = name
+        editor?.reload()
+    }
+
+    fun closeLoose() {
+        loose = null
+        editor?.reload()
+    }
+
+    fun readLoose(): String = app.contentResolver.openInputStream(loose!!.uri)!!.bufferedReader().use { it.readText() }
+
+    fun writeLoose(text: String) {
+        val out = app.contentResolver.openOutputStream(loose!!.uri, "wt") ?: throw IllegalStateException("the app that shared this file does not allow saving")
+        out.bufferedWriter().use { it.write(text) }
+    }
+
+    /** Text or a link shared into Rhodon becomes a new note at the top of the vault. */
+    fun share(text: String, subject: String) {
+        if (screen != Screen.Main || loose != null) {
+            toast("Open a vault to save shared text", error = true)
+            return
+        }
+        editor?.call("share", text, subject)
+    }
+
+    // ---- lock ----
+
+    suspend fun checkPin(pin: String): Boolean = call("check_pin", JSONObject().put("pin", pin)) == "true"
+
+    suspend fun lockState(): JSONObject = JSONObject(call("lock_state"))
+
+    suspend fun setLock(pin: String?, biometric: Boolean) {
+        call("set_lock", JSONObject().put("pin", pin ?: JSONObject.NULL).put("biometric", biometric))
+    }
+
+    suspend fun setBiometric(on: Boolean) {
+        call("set_lock_biometric", JSONObject().put("on", on))
+    }
+
+    private var hiddenAt = 0L
+
+    fun hidden() {
+        hiddenAt = System.currentTimeMillis()
+        editor?.call("save")
+        act { withContext(Dispatchers.IO) { core.flush() } }
+    }
+
+    /** Back after more than a minute away: lock again if the lock is on. */
+    fun shown() {
+        if (hiddenAt != 0L && System.currentTimeMillis() - hiddenAt > 60_000) act { if (lockState().getBoolean("enabled")) locked = true }
+        // phones keep the app alive for days, so look for updates again on return, at most hourly
+        if (System.currentTimeMillis() - lastUpdateCheck > 3_600_000) checkUpdate()
+    }
+
+    // ---- updates, published by scripts/release-android.sh on the sync server ----
+
+    private var lastUpdateCheck = 0L
+
+    private fun get(path: String): ByteArray {
+        val c = URL("http://${core.serverHost()}$path").openConnection() as HttpURLConnection
+        c.connectTimeout = 15_000
+        c.readTimeout = 120_000
+        try {
+            if (c.responseCode != 200) throw IllegalStateException("update server: HTTP ${c.responseCode}")
+            return c.inputStream.use { it.readBytes() }
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    /** Subjects of the published commits this build lacks; empty when up to date. */
+    suspend fun fetchNews(): List<String> = withContext(Dispatchers.IO) {
+        lastUpdateCheck = System.currentTimeMillis()
+        val commit = BuildConfig.COMMIT
+        val latest = JSONObject(String(get("/app/latest.json")))
+        if (commit.isEmpty() || latest.getString("commit") == commit) return@withContext emptyList()
+        val log = latest.getJSONArray("log")
+        (0 until log.length()).map { log.getJSONArray(it) }.takeWhile { it.getString(0) != commit }.map { it.getString(1) }
+    }
+
+    // being offline is not worth a toast here; Settings shows it
+    fun checkUpdate() = scope.launch { news = try { fetchNews() } catch (e: Exception) { news } }
+
+    suspend fun downloadUpdate(): File = withContext(Dispatchers.IO) {
+        val f = File(app.cacheDir, "update.apk")
+        f.writeBytes(get("/app/rhodon.apk"))
+        f
+    }
+}

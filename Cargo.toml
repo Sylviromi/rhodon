@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/proto", "crates/core", "crates/session", "crates/server", "crates/cli", "crates/mcp", "app/src-tauri"]
+members = ["crates/proto", "crates/core", "crates/session", "crates/server", "crates/cli", "crates/mcp", "app/src-tauri", "mobile/core"]
 resolver = "2"
 
 [workspace.dependencies]

@@ -5,10 +5,10 @@ import { EditorState, Compartment } from '@codemirror/state';
 import { markdownSupport } from './markdown-support.js';
 import { syntaxHighlighting, HighlightStyle } from '@codemirror/language';
 import { tags as t } from '@lezer/highlight';
-import { defaultKeymap, indentWithTab, history, historyKeymap, undo, redo } from '@codemirror/commands';
+import { defaultKeymap, indentWithTab, indentMore, indentLess, history, historyKeymap, undo, redo } from '@codemirror/commands';
 import { yCollab, yUndoManagerKeymap } from 'y-codemirror.next';
 import { taskPlugin, taskKeymap, taskInfo, toggleTaskLine } from './tasks.js';
-import { wrap as wrapWith, cycleHeading, toggleBullet } from './format.js';
+import { wrap as wrapWith, cycleHeading, toggleBullet, toggleQuote, toggleNumbered } from './format.js';
 import { inCodeAt } from './markdown-syntax.js';
 import { wikiLinkExtensions, parseWikiLink } from './wikilinks.js';
 import { headingPosition } from './headings.js';
@@ -30,26 +30,18 @@ import { createInvoker, createReporter } from './ipc.js';
 import { copyEphemeral } from './clipboard.js';
 import { SafeAwareness, stalePresence } from './presence.js';
 import { sanitizePreviewHtml } from './preview-html.js';
+import { hostBridge } from './host.js';
 
-const T = window.__TAURI__;
+// embedded: the phone app's editor WebView, where Kotlin draws everything around the note
+const embedded = !!window.RhodonHost;
+const T = embedded ? hostBridge(window.RhodonHost) : window.__TAURI__;
 const $ = (id) => document.getElementById(id);
 const mobile = /Android/i.test(navigator.userAgent);
 document.body.classList.toggle('mobile', mobile);
+document.body.classList.toggle('embedded', embedded);
 if (mobile) $('q').placeholder = 'Search notes';
 const drawer = (open) => document.body.classList.toggle('drawer', open);
 $('btn-menu').onclick = () => drawer(!document.body.classList.contains('drawer'));
-// swipe right to open the drawer, left to close it (the screen edge itself belongs to Android's back gesture)
-if (mobile) {
-  let start = null;
-  $('layout').addEventListener('touchstart', (e) => { const t = e.touches[0]; start = e.touches.length === 1 ? { x: t.clientX, y: t.clientY } : null; }, { passive: true });
-  $('layout').addEventListener('touchmove', (e) => {
-    if (!start || document.body.classList.contains('loose')) return;
-    const dx = e.touches[0].clientX - start.x, dy = e.touches[0].clientY - start.y;
-    if (Math.abs(dx) < 60 || Math.abs(dy) > Math.abs(dx) / 2) return;
-    drawer(dx > 0);
-    start = null;
-  }, { passive: true });
-}
 // taps on the dimmed area beside the drawer land on #layout itself
 $('layout').addEventListener('click', (e) => { if (e.target === $('layout')) drawer(false); });
 
@@ -160,16 +152,15 @@ $('resizer').ondblclick = () => { setSide(270); localStorage.setItem('sidebar', 
 const LABELS = { small: 'Small', normal: 'Normal', large: 'Large', huge: 'Extra large' };
 const dark = matchMedia('(prefers-color-scheme: dark)');
 const THEME_NAMES = ['dark', 'mid', 'light'].flatMap((k) => orderBySimilarity(Object.keys(themes).filter((n) => tierOf(themes[n][0]) === k), themes));
+// the phone app can hand in the system's own colours (Material You) as a theme entry
+let systemColors = null;
 const applyTheme = (name, auto = settings.theme === 'system' || !themes[settings.theme]) => {
   name ||= settings.theme;
-  const { vars, dark: isDark, onDark } = themeVars(themes[auto ? (dark.matches ? 'Catppuccin Mocha' : 'Catppuccin Latte') : name]);
+  const { vars, dark: isDark, onDark } = themeVars(auto ? systemColors || themes[dark.matches ? 'Catppuccin Mocha' : 'Catppuccin Latte'] : themes[name]);
   const st = document.documentElement.style;
   for (const [k, v] of Object.entries(vars)) st.setProperty(k, v);
   document.documentElement.dataset.on = onDark ? 'dark' : 'light';
   setTheme(isDark ? 'dark' : 'light');
-  if (mobile) backend('set_bars', { color: vars['--panel'], dark: isDark }).then((i) => {
-    for (const [k, v] of [['--sat', i?.top], ['--sab', i?.bottom], ['--sal', i?.left], ['--sar', i?.right]]) if (v != null) st.setProperty(k, `${v}px`);
-  }).catch(() => {});
 };
 dark.onchange = () => { applyTheme(); renderTree(); };
 applyTheme();
@@ -389,24 +380,6 @@ function ctxMenu(e, target) {
 }
 const closeCtx = () => { $('ctx').hidden = true; };
 
-// Android's back button closes the innermost open thing (menu, theme list, dialog, drawer).
-// The listener exists only while something is open, so with nothing open back leaves the app as usual.
-if (mobile) {
-  let listener = null;
-  const open = () => !$('ctx').hidden || !$('modal').hidden || document.body.classList.contains('drawer');
-  const back = () => {
-    const split = document.querySelector('#modal:not([hidden]) .set-split:not(.no-themes)');
-    if (!$('ctx').hidden) closeCtx();
-    else if (split) split.classList.add('no-themes');
-    else if (!$('modal').hidden) $('modal').dispatchEvent(new MouseEvent('mousedown', { button: 0 }));
-    else drawer(false);
-  };
-  const sync = async () => {
-    if (open() && !listener) listener = T.app.onBackButtonPress(back);
-    else if (!open() && listener) { const l = listener; listener = null; (await l).unregister(); }
-  };
-  for (const el of [$('ctx'), $('modal'), document.body]) new MutationObserver(sync).observe(el, { attributes: true, attributeFilter: ['hidden', 'class'] });
-}
 document.addEventListener('mousedown', (e) => { if (!$('ctx').contains(e.target)) closeCtx(); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeCtx(); });
 $('tree').oncontextmenu = (e) => ctxMenu(e, {});
@@ -617,7 +590,8 @@ function setPreview(on, sideBySide = false) {
   $('btn-preview').classList.toggle('on', on && !split);
   $('btn-split').classList.toggle('on', split);
   if (on) renderPreview();
-  if (editorShown()) cur?.view?.focus();
+  // on a phone, focusing would pop up the keyboard
+  if (editorShown() && !embedded) cur?.view?.focus();
 }
 $('btn-preview').onclick = () => setPreview(!previewOn || split);
 $('btn-split').onclick = () => setPreview(!split, !split);
@@ -683,26 +657,20 @@ function pickImage(view) {
   input.click();
 }
 
-// phone formatting bar: shown above the keyboard while the editor has focus
+// formatting commands for the phone app's bar above the keyboard (Kotlin calls embed.format)
 const yRun = (key) => yUndoManagerKeymap.find((k) => k.key === key).run;
 const FORMAT = {
   task: toggleTaskLine, heading: cycleHeading, bold: wrapWith('**'), italic: wrapWith('_'), bullet: toggleBullet, link: wrapWith('[[', ']]'), image: pickImage,
+  numbered: toggleNumbered, quote: toggleQuote, strike: wrapWith('~~'), code: wrapWith('`'), tag: wrapWith('#', ''), indent: indentMore, outdent: indentLess,
   // vault notes undo through Yjs, loose files through CodeMirror's history
   undo: (v) => (cur?.id ? yRun('Mod-z') : undo)(v), redo: (v) => (cur?.id ? yRun('Mod-y') : redo)(v),
 };
-if (mobile) {
-  $('editor').addEventListener('focusin', () => { $('fmtbar').hidden = false; });
-  $('editor').addEventListener('focusout', () => { $('fmtbar').hidden = true; });
-  // keep the editor focused (and the keyboard up) while tapping the bar
-  $('fmtbar').addEventListener('pointerdown', (e) => e.preventDefault());
-  $('fmtbar').onclick = (e) => { const b = e.target.closest('[data-cmd]'); if (b && cur?.view) FORMAT[b.dataset.cmd](cur.view); };
-}
 
 // a .md file outside any vault, opened from the file manager: plain local file, no sync
 async function showLoose(path) {
   document.body.classList.add('loose');
   $('welcome').hidden = true; $('app').hidden = false;
-  const shown = (mobile && sessionStorage.getItem('looseName')) || path;
+  const shown = path;
   $('title').textContent = shown;
   let text;
   try { text = await inv('read_loose'); } catch (e) { $('editor').innerHTML = `<p class="muted" style="padding:24px">${esc(String(e))}</p>`; return; }
@@ -1103,16 +1071,13 @@ $('lock-bio').onclick = tryBiometric;
 let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
   // phones keep the app alive for days, so look for updates again on return, at most hourly
-  if (!document.hidden && mobile && Date.now() - lastUpdateCheck > 3600000) checkUpdate();
   if (document.hidden) hiddenAt = Date.now();
-  else if (hiddenAt && Date.now() - hiddenAt > 60000 && $('lock').hidden) lockApp();
+  else if (hiddenAt && Date.now() - hiddenAt > 60000 && $('lock').hidden && !embedded) lockApp();
 });
 
 // ---------- updates ----------
-const UPDATE_HINT = mobile ? 'Downloads the new version and opens the Android installer.' : 'Pulls from GitHub, rebuilds and restarts Rhodon. Takes a few minutes.';
-let lastUpdateCheck = 0;
+const UPDATE_HINT = 'Pulls from GitHub, rebuilds and restarts Rhodon. Takes a few minutes.';
 async function checkUpdate() {
-  lastUpdateCheck = Date.now();
   // raw invoke: being offline is not an error worth reporting here; Settings shows it
   const r = await backend('update_check').catch(() => null);
   $('btn-update').hidden = !r?.news.length;
@@ -1121,17 +1086,16 @@ async function checkUpdate() {
   $('btn-update').onclick = () => showUpdate(r.news, cmd);
 }
 function showUpdate(news, cmd) {
-  dlg('Update available', `<div class="set-sec">${news.length} new ${news.length === 1 ? 'change' : 'changes'}${mobile ? '' : ' on GitHub'}</div><div class="set-group"><ul class="update-list">${news.map((n) => `<li>${esc(n)}</li>`).join('')}</ul></div><div class="set-group" style="margin-top:12px"><div class="set-row"><span><b>Update now</b><small id="u-msg">${UPDATE_HINT}</small></span><button id="u-go">Update</button></div></div><div id="u-err" hidden><div class="set-sec">Update failed</div><div class="set-group"><div class="set-row"><span class="invite-code mono" id="u-log" style="white-space:pre-wrap"></span></div></div>${mobile ? '' : `<p class="set-note">You can also close Rhodon and run <span class="mono">${esc(cmd)}</span></p>`}</div>`, () => {
+  dlg('Update available', `<div class="set-sec">${news.length} new ${news.length === 1 ? 'change' : 'changes'} on GitHub</div><div class="set-group"><ul class="update-list">${news.map((n) => `<li>${esc(n)}</li>`).join('')}</ul></div><div class="set-group" style="margin-top:12px"><div class="set-row"><span><b>Update now</b><small id="u-msg">${UPDATE_HINT}</small></span><button id="u-go">Update</button></div></div><div id="u-err" hidden><div class="set-sec">Update failed</div><div class="set-group"><div class="set-row"><span class="invite-code mono" id="u-log" style="white-space:pre-wrap"></span></div></div><p class="set-note">You can also close Rhodon and run <span class="mono">${esc(cmd)}</span></p></div>`, () => {
     $('u-go').onclick = async () => {
       $('u-go').disabled = true; $('u-go').textContent = 'Updating...';
-      $('u-msg').textContent = mobile ? 'Downloading...' : 'Pulling and building. Rhodon restarts when it is done.';
+      $('u-msg').textContent = 'Pulling and building. Rhodon restarts when it is done.';
       $('u-err').hidden = true;
       try { await cur?.save?.(); } catch {}
       await drainWrites();
       // raw invoke: the failure is shown here with the build log, not in a toast
       try {
         await backend('update_now');
-        if (mobile) { $('u-msg').textContent = 'Confirm the install in the Android prompt.'; $('u-go').textContent = 'Update'; $('u-go').disabled = false; }
       } catch (e) {
         $('u-log').textContent = String(e); $('u-err').hidden = false;
         $('u-go').disabled = false; $('u-go').textContent = 'Try again';
@@ -1220,12 +1184,6 @@ async function showApp() {
   if (!cur) $('editor').innerHTML = emptyState();
 }
 
-// Android: a file opened from another app goes to the loose editor (through app_state, like a desktop launch)
-async function takeIntent() {
-  const it = mobile ? await inv('take_intent').catch(() => ({})) : {};
-  if (it.view) { await inv('open_uri', { uri: it.view }); sessionStorage.setItem('looseName', it.name || ''); }
-  return it;
-}
 // text or a link shared into Rhodon becomes a new note at the top of the vault
 async function saveShared({ share: text, subject }) {
   if (document.body.classList.contains('loose') || $('app').hidden) { toast('Open a vault to save shared text', { error: true }); return; }
@@ -1236,30 +1194,45 @@ async function saveShared({ share: text, subject }) {
   await openFile(id);
   cur?.view?.dispatch({ changes: { from: 0, insert: (subject ? `# ${subject}\n\n` : '') + text.trim() + '\n' } });
 }
-document.addEventListener('visibilitychange', guard(async () => {
-  if (document.hidden || !mobile) return;
-  const it = await takeIntent();
-  if (it.view) { try { await cur?.save?.(); } catch {} location.reload(); }
-  else if (it.share) await saveShared(it);
-}));
 
 (async () => {
   // another file was double-clicked while we run: reload and let app_state route it
   await T.event.listen('launch', async () => { try { await cur?.save?.(); } catch {} location.reload(); });
-  await lockApp();
-  checkUpdate();
+  // the phone app locks and updates itself
+  if (!embedded) { await lockApp(); checkUpdate(); }
   try {
-    const it = await takeIntent();
     const st = await inv('app_state');
     if (st.open?.loose) await showLoose(st.open.loose);
     else if (st.vault) {
       await showApp();
       // the double-clicked note, else the one open when the app last closed
       const f = files.find((x) => x.path === st.open?.note) || files.find((x) => x.id === localStorage.getItem(lastKey));
-      if (it.share) await saveShared(it);
-      else if (f) openFile(f.id);
+      if (f) openFile(f.id);
     } else await showWelcome(st.error);
+    if (embedded) window.RhodonHost.ready();
   } catch (error) { showFatal(error); }
 })();
 
 window.__rhodon = { openFile, inv, checkUpdate, get cur() { return cur; }, get files() { return files; } };
+
+// what the phone app's Kotlin side calls; it learns the open note from the title
+if (embedded) {
+  const host = window.RhodonHost;
+  new MutationObserver(() => host.title($('title').textContent, cur?.id || '')).observe($('title'), { childList: true, characterData: true, subtree: true });
+  const setUser = (k, v) => { const a = cur?.awareness, u = a?.getLocalState()?.user; if (u) a.setLocalStateField('user', { ...u, [k]: v }); };
+  window.embed = {
+    async open(id) { if (!files.some((f) => f.id === id)) await refreshFiles(); await openFile(id); },
+    format(cmd) { if (cur?.view) FORMAT[cmd](cur.view); },
+    preview: (on) => setPreview(on),
+    share: (text, subject) => saveShared({ share: text, subject }),
+    systemColors(colors) { systemColors = colors; applyTheme(); },
+    setting(key, value) {
+      if (key === 'name') { me.name = value; localStorage.setItem('name', value); setUser('name', value); return; }
+      settings[key] = value; saveSettings(settings);
+      if (key === 'theme') applyTheme();
+      if (key === 'spellcheck') cur?.view?.dispatch({ effects: spellCompartment.reconfigure(EditorView.contentAttributes.of(spellcheckAttrs(value))) });
+      if (key === 'avatar') setUser('icon', value);
+    },
+    save: () => cur?.save?.(),
+  };
+}

@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "test": "node test/format.test.mjs && node test/ipc.test.mjs && node test/presence.test.mjs && node test/clipboard.test.mjs && node test/preview-html.test.mjs && node test/tasks.test.mjs && node test/wikilinks.test.mjs && node test/tags.test.mjs && node test/external-links.test.mjs && node test/headings.test.mjs && node test/emoji.test.mjs && node test/editing.test.mjs && node test/tables.test.mjs && node test/settings.test.mjs && node test/completions.test.mjs && node test/input.test.mjs && node test/theme.test.mjs"
+    "test": "node test/format.test.mjs && node test/ipc.test.mjs && node test/presence.test.mjs && node test/clipboard.test.mjs && node test/preview-html.test.mjs && node test/tasks.test.mjs && node test/wikilinks.test.mjs && node test/tags.test.mjs && node test/external-links.test.mjs && node test/headings.test.mjs && node test/emoji.test.mjs && node test/editing.test.mjs && node test/tables.test.mjs && node test/settings.test.mjs && node test/completions.test.mjs && node test/input.test.mjs && node test/theme.test.mjs && node test/host.test.mjs"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",

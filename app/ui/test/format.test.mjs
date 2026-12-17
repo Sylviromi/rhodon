@@ -2,7 +2,7 @@
 // Run with: npm test
 import assert from 'node:assert/strict';
 import { EditorState } from '@codemirror/state';
-import { wrap, cycleHeading, toggleBullet } from '../src/format.js';
+import { wrap, cycleHeading, toggleBullet, toggleQuote, toggleNumbered } from '../src/format.js';
 
 const run = (cmd, doc, anchor = 0, head = anchor) => {
   let state = EditorState.create({ doc, selection: { anchor, head } });
@@ -25,5 +25,9 @@ assert.equal(run(toggleBullet, 'item').doc, '- item');
 assert.equal(run(toggleBullet, '  item').doc, '  - item', 'keeps indentation');
 assert.equal(run(toggleBullet, '- item').doc, 'item');
 assert.equal(run(toggleBullet, '  - [x] done').doc, '  done', 'removes a task box with the bullet');
+assert.equal(run(toggleQuote, 'said').doc, '> said');
+assert.equal(run(toggleQuote, '  > said').doc, '  said', 'removes it again, keeping the indent');
+assert.equal(run(toggleNumbered, 'step').doc, '1. step');
+assert.equal(run(toggleNumbered, '12. step').doc, 'step');
 
 console.log('format tests passed');

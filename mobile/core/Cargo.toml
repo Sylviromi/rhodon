@@ -1,0 +1,23 @@
+[package]
+name = "rhodon-phone"
+version = "0.1.0"
+edition = "2021"
+description = "The phone app's Rust side: rhodon-session exported to Kotlin with UniFFI"
+
+[lib]
+name = "rhodon_phone"
+crate-type = ["cdylib", "lib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+rhodon-session.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+uniffi = "0.33"
