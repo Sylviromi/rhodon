@@ -5,6 +5,7 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -52,6 +53,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -270,7 +272,7 @@ private fun Drawer(model: AppModel, onLong: (Target) -> Unit, onAsk: (Ask) -> Un
     Column(Modifier.fillMaxHeight().systemBarsPadding().padding(Gap)) {
         Panel(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(model.vaultName, Modifier.weight(1f, fill = false), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(model.vaultName, Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.width(8.dp))
                 Pill(netLabel(model.net), fg = netColor(model.net, p), bg = p.bg)
             }
@@ -300,13 +302,23 @@ private fun Drawer(model: AppModel, onLong: (Target) -> Unit, onAsk: (Ask) -> Un
                 items(rows, key = { it.path + (it.file?.id ?: "/") }) { r ->
                     val on = r.file != null && r.file.id == model.noteId
                     val isDragged = dragging?.path == r.path
+                    val isDropTarget = !isDragged && dragging != null && hoverPath == r.path
                     Row(
                         Modifier.fillMaxWidth()
                             .onGloballyPositioned { rowBounds[r.path] = it.boundsInWindow() }
                             .zIndex(if (isDragged) 1f else 0f)
-                            .graphicsLayer { if (isDragged) { translationX = dragOffset.x; translationY = dragOffset.y; shadowElevation = 12f; alpha = 0.92f } }
-                            .padding(horizontal = 6.dp).clip(RoundedCornerShape(9.dp))
-                            .background(if (isDragged) p.panel else if (hoverPath == r.path) p.accentBg else if (on) p.accentBg else Color.Transparent)
+                            .graphicsLayer { if (isDragged) { translationX = dragOffset.x; translationY = dragOffset.y; scaleX = 1.03f; scaleY = 1.03f } }
+                            .padding(horizontal = 6.dp)
+                            .then(if (isDragged) Modifier.shadow(10.dp, RoundedCornerShape(9.dp)) else Modifier)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(if (isDragged) p.panel else if (isDropTarget) p.accentBg else if (on) p.accentBg else Color.Transparent)
+                            .then(
+                                when {
+                                    isDragged -> Modifier.border(1.5.dp, p.accent, RoundedCornerShape(9.dp))
+                                    isDropTarget -> Modifier.border(2.dp, p.accent, RoundedCornerShape(9.dp))
+                                    else -> Modifier
+                                },
+                            )
                             .clickable { if (r.file != null) model.open(r.file) else model.toggleDir(r.path) }
                             .pointerInput(r.path) {
                                 // shortcut: hover uses the row's centre plus the drag delta, not the exact finger position; fine at this row height
@@ -333,7 +345,7 @@ private fun Drawer(model: AppModel, onLong: (Target) -> Unit, onAsk: (Ask) -> Un
                                     onDragCancel = { dragging = null; dragOffset = Offset.Zero; hoverPath = null },
                                 )
                             }
-                            .padding(start = 10.dp + 16.dp * r.depth, end = 10.dp),
+                            .padding(start = 10.dp + 16.dp * r.depth, end = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         val icon = if (r.file != null) Icons.note else if (r.open) Icons.folderOpen else Icons.folder
