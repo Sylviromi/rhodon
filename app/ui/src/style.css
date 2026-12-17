@@ -317,6 +317,8 @@ body.locked #title, body.locked #count, body.locked #btn-links { visibility:hidd
 /* the phone app's editor WebView: Kotlin draws the bars, drawer, dialogs and formatting bar */
 body.embedded #titlebar, body.embedded aside, body.embedded #resizer, body.embedded #resizers, body.embedded #lock { display:none !important; }
 body.embedded .cm-scroller { padding-bottom:8px; }
+/* the phone app draws the rounded panels itself */
+body.embedded #layout { padding:0; } body.embedded main { border-radius:0; }
 body.embedded #preview { padding-bottom:24px; }
 .history-text { margin:12px 0 0; padding:12px; max-height:280px; overflow:auto; background:var(--bg); border:1px solid var(--line); border-radius:8px; font:13px/1.5 ui-monospace, monospace; white-space:pre-wrap; }
 .set-row.pick.active { background:var(--accent-bg); }

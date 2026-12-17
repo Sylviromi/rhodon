@@ -20,7 +20,7 @@ import java.net.URL
 enum class Screen { Loading, Welcome, Main }
 
 /** Full-screen pages that slide over the editor, which stays loaded underneath. */
-enum class Page { Settings, Themes, Vaults, Trash, Search, NewVault }
+enum class Page { Settings, Themes, Vaults, Trash, Search, NewVault, History }
 
 data class NoteFile(val id: String, val path: String) {
     val name get() = path.substringAfterLast('/').removeSuffix(".md")
@@ -31,6 +31,7 @@ data class Loose(val uri: Uri, val name: String)
 data class Line(val n: Int, val text: String)
 data class Hit(val id: String, val path: String, val lines: List<Line>, val count: Int)
 data class Trashed(val key: String, val path: String, val deletedAt: Long)
+data class Version(val ts: Long, val size: Long)
 data class VaultRow(val name: String, val path: String, val active: Boolean, val missing: Boolean)
 data class Toast(val text: String, val error: Boolean = false, val action: Pair<String, () -> Unit>? = null)
 
@@ -288,6 +289,36 @@ class AppModel(private val app: Rhodon) {
     suspend fun trash(): List<Trashed> {
         val a = JSONArray(call("list_trash"))
         return (0 until a.length()).map { a.getJSONObject(it) }.map { Trashed(it.getString("key"), it.getString("path"), it.getLong("deleted_at")) }
+    }
+
+    // ---- history and backups ----
+
+    /** The note whose history the History page shows. */
+    var historyOf by mutableStateOf<NoteFile?>(null)
+
+    fun showHistory(f: NoteFile) {
+        historyOf = f
+        pages.add(Page.History)
+    }
+
+    suspend fun history(id: String): List<Version> {
+        val a = JSONArray(call("history", JSONObject().put("id", id)))
+        return (0 until a.length()).map { a.getJSONObject(it) }.map { Version(it.getLong("ts"), it.getLong("size")) }
+    }
+
+    suspend fun versionText(id: String, ts: Long): String = unquote(call("version_text", JSONObject().put("id", id).put("ts", ts)))
+
+    suspend fun restoreVersion(id: String, ts: Long) {
+        call("restore_version", JSONObject().put("id", id).put("ts", ts))
+    }
+
+    /** The daily copy goes to the app's own folder on shared storage (Android/data/app.rhodon.notes/files/Backups). */
+    val backupDir: String get() = (app.getExternalFilesDir("Backups") ?: File(app.filesDir, "Backups")).absolutePath
+
+    suspend fun backupState(): JSONObject = JSONObject(call("backup_state"))
+
+    suspend fun setBackup(on: Boolean) {
+        call("set_backup", JSONObject().put("dir", if (on) backupDir else JSONObject.NULL))
     }
 
     // ---- vaults ----

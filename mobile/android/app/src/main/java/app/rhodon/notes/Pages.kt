@@ -75,7 +75,9 @@ fun SettingsPage(model: AppModel, activity: MainActivity) {
     var pinFor by remember { mutableStateOf<Boolean?>(null) }
     var updating by remember { mutableStateOf(false) }
     var updateMsg by remember { mutableStateOf("") }
+    var backup by remember { mutableStateOf<Pair<Boolean, String?>?>(null) }
     LaunchedEffect(Unit) { model.act { model.lockState().let { lock = it.getBoolean("enabled") to it.getBoolean("biometric") } } }
+    LaunchedEffect(Unit) { model.act { backup = model.backupState().let { (!it.isNull("dir")) to it.optString("last").ifEmpty { null } } } }
     Column {
         PageBar("Settings", { model.pages.removeLastOrNull() })
         PageBody {
@@ -112,6 +114,10 @@ fun SettingsPage(model: AppModel, activity: MainActivity) {
                 SetRow("Invite someone", "Share this vault with another device or person", Icons.invite, onClick = { model.act { inviteCode = model.invite() } })
                 Divider()
                 SetRow("Trash", "Deleted notes kept on this device", Icons.delete, onClick = { model.pages.add(Page.Trash) }) { Icon(Icons.chevron, null, tint = p.muted) }
+                Divider()
+                Toggle("Daily copy", backup?.let { (on, last) -> if (on) "In Android/data/app.rhodon.notes/files/Backups${last?.let { ", last $it" } ?: ""}" else null } ?: "Once a day, keep every note as plain markdown on this phone", backup?.first == true, Icons.history) { on ->
+                    model.act { model.setBackup(on); backup = model.backupState().let { (!it.isNull("dir")) to it.optString("last").ifEmpty { null } } }
+                }
             }
             Section("Security")
             Group {
@@ -482,6 +488,45 @@ fun LockScreen(model: AppModel, activity: MainActivity) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (bio) TextButton({ tryBio() }) { Text("Use fingerprint") }
                     Button({ go() }, colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent)) { Text("Unlock") }
+                }
+            }
+        }
+    }
+}
+
+/** Earlier versions of a note kept on this phone; restoring one syncs like an edit. */
+@Composable
+fun HistoryPage(model: AppModel) {
+    val p = LocalPalette.current
+    val f = model.historyOf ?: return
+    var versions by remember { mutableStateOf<List<Version>?>(null) }
+    var open by remember { mutableStateOf<Long?>(null) }
+    var text by remember { mutableStateOf("") }
+    val fmt = remember { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT) }
+    LaunchedEffect(f.id) { model.act { versions = model.history(f.id) } }
+    Column {
+        PageBar("History of ${f.name}", { model.pages.removeLastOrNull() })
+        PageBody {
+            val list = versions ?: return@PageBody
+            if (list.isEmpty()) Text("No versions yet. A version is kept at most every ten minutes while the note changes.", Modifier.padding(6.dp), color = p.muted)
+            else Group {
+                list.forEachIndexed { i, v ->
+                    if (i > 0) Divider()
+                    SetRow(fmt.format(Date(v.ts * 1000)), "${v.size} bytes" + if (i == 0) ", current" else "", onClick = {
+                        model.act { open = if (open == v.ts) null else v.ts; if (open != null) text = model.versionText(f.id, v.ts) }
+                    }) {
+                        if (i > 0) TextButton({
+                            model.act {
+                                model.restoreVersion(f.id, v.ts)
+                                model.pages.removeLastOrNull()
+                                model.toast("Restored the version from ${fmt.format(Date(v.ts * 1000))}")
+                            }
+                        }) { Text("Restore") }
+                    }
+                    if (open == v.ts) Text(
+                        text, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).clip(RoundedCornerShape(8.dp)).background(p.bg).padding(12.dp),
+                        fontFamily = FontFamily.Monospace, fontSize = 13.sp,
+                    )
                 }
             }
         }

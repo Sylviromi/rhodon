@@ -135,6 +135,7 @@ private fun TopBar(model: AppModel, onRename: (NoteFile?) -> Unit, onMenu: (Targ
                 DropdownMenu(menu, { menu = false }, containerColor = p.panel) {
                     DropdownMenuItem({ Text("Rename or move") }, { menu = false; onRename(file) }, leadingIcon = { Icon(Icons.edit, null) })
                     DropdownMenuItem({ Text("Linked from") }, { menu = false; onLinks() }, leadingIcon = { Icon(Icons.link, null) })
+                    DropdownMenuItem({ Text("Version history") }, { menu = false; model.showHistory(file) }, leadingIcon = { Icon(Icons.history, null) })
                     DropdownMenuItem({ Text("Delete", color = p.red) }, { menu = false; model.delete(file) }, leadingIcon = { Icon(Icons.delete, null, tint = p.red) })
                 }
             }
@@ -285,6 +286,7 @@ private fun ItemSheet(model: AppModel, t: Target, onAsk: (Ask) -> Unit, onClose:
             when (t) {
                 is Target.Note -> {
                     item("Rename or move", Icons.edit) { onAsk(Ask("Rename or move", t.f.path.removeSuffix(".md"), "Rename") { model.rename(t.f, it) }) }
+                    item("Version history", Icons.history) { model.showHistory(t.f) }
                     item("Delete", Icons.delete, p.red) { model.delete(t.f) }
                 }
                 is Target.Folder -> {

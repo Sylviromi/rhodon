@@ -70,6 +70,7 @@ fun PageHost(model: AppModel, activity: MainActivity, page: Page) {
         Page.Trash -> TrashPage(model)
         Page.Search -> SearchPage(model)
         Page.NewVault -> VaultForm(model, first = false)
+        Page.History -> HistoryPage(model)
     }
 }
 
