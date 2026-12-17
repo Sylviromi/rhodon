@@ -1,23 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <defs>
-    <radialGradient id="bg" cx="50%" cy="40%" r="70%"><stop offset="0" stop-color="#2a1f2a"/><stop offset="1" stop-color="#100c12"/></radialGradient>
-    <radialGradient id="glow" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#ff4f86" stop-opacity=".35"/><stop offset="1" stop-color="#ff4f86" stop-opacity="0"/></radialGradient>
-    <linearGradient id="f1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffc2d3"/><stop offset="1" stop-color="#f07599"/></linearGradient>
-    <linearGradient id="f2" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f5859f"/><stop offset="1" stop-color="#d94c76"/></linearGradient>
-    <linearGradient id="f3" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#d4466f"/><stop offset="1" stop-color="#a92a52"/></linearGradient>
-    <linearGradient id="f4" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e35a82"/><stop offset="1" stop-color="#b8325c"/></linearGradient>
-    <linearGradient id="f5" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9c2449"/><stop offset="1" stop-color="#6e1533"/></linearGradient>
-    <linearGradient id="f6" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8a1e40"/><stop offset="1" stop-color="#5c112b"/></linearGradient>
-    <linearGradient id="tb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe0ea"/><stop offset="1" stop-color="#ff9fbb"/></linearGradient>
-  </defs>
-  <rect width="512" height="512" rx="114" fill="url(#bg)"/>
-  <circle cx="256" cy="262" r="210" fill="url(#glow)"/>
-  <g stroke="#ffd6e2" stroke-opacity=".35" stroke-width="2.5" stroke-linejoin="round">
-    <polygon points="256,86 404,171 256,214" fill="url(#f1)"/>
-    <polygon points="256,86 108,171 256,214" fill="url(#f2)"/>
-    <polygon points="108,171 108,341 256,214" fill="url(#f3)"/>
-    <polygon points="404,171 404,341 256,214" fill="url(#f4)"/>
-    <polygon points="108,341 256,426 256,214" fill="url(#f5)"/>
-    <polygon points="404,341 256,426 256,214" fill="url(#f6)"/>
-  </g> <polygon points="256,170 318,206 318,262 256,298 194,262 194,206" fill="url(#tb)" stroke="#fff" stroke-opacity=".5" stroke-width="2.5" stroke-linejoin="round"/> <path d="M404 84 l5 13 13 5 -13 5 -5 13 -5 -13 -13 -5 13 -5z" fill="#fff" opacity=".9"/>
+  <rect width="512" height="512" rx="114" fill="#1c1420"/>
+  <polygon points="268,58 372,146 256,250" fill="#ffe0ea"/>
+  <polygon points="372,146 336,232 256,250" fill="#ffc2d3"/>
+  <polygon points="336,232 398,330 256,250" fill="#f07599"/>
+  <polygon points="398,330 352,452 256,250" fill="#d4466f"/>
+  <polygon points="352,452 222,478 256,250" fill="#a92a52"/>
+  <polygon points="222,478 104,440 256,250" fill="#6e1533"/>
+  <polygon points="104,440 118,318 256,250" fill="#5c112b"/>
+  <polygon points="118,318 84,210 256,250" fill="#8a1e40"/>
+  <polygon points="84,210 176,140 256,250" fill="#9c2449"/>
+  <polygon points="176,140 268,58 256,250" fill="#e35a82"/>
 </svg>
