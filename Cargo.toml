@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/proto", "crates/core", "crates/server", "crates/cli", "crates/mcp", "app/src-tauri"]
+members = ["crates/proto", "crates/core", "crates/session", "crates/server", "crates/cli", "crates/mcp", "app/src-tauri"]
 resolver = "2"
 
 [workspace.dependencies]
@@ -15,6 +15,7 @@ ed25519-dalek = "2"
 futures-util = "0.3"
 rhodon-proto = { path = "crates/proto" }
 rhodon-core = { path = "crates/core" }
+rhodon-session = { path = "crates/session" }
 rhodon-server = { path = "crates/server" }
 
 [profile.release]

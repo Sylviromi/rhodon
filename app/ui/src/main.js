@@ -75,7 +75,10 @@ function showIpcError({ cmd, error, message, suppressed }) {
   toast(suppressed ? `${message} (+${suppressed} more)` : message, { error: true });
 }
 const reporter = createReporter(showIpcError);
-const inv = createInvoker((cmd, args) => T.core.invoke(cmd, args), reporter);
+// the desktop window handles these itself; every vault command goes through `call` (rhodon-session)
+const PLATFORM = new Set(['app_state', 'open_url', 'read_loose', 'write_loose', 'update_check', 'install_command', 'update_now', 'debug_log']);
+const backend = (cmd, args) => (PLATFORM.has(cmd) ? T.core.invoke(cmd, args) : T.core.invoke('call', { cmd, args: args ?? {} }));
+const inv = createInvoker(backend, reporter);
 // Fire-and-forget calls: the failure is already reported, don't leak a rejection.
 // The promises are tracked so a vault switch can wait for in-flight edits.
 const pendingWrites = new Set();
@@ -86,7 +89,7 @@ const fire = (cmd, args) => {
 };
 const drainWrites = async () => { while (pendingWrites.size) await Promise.allSettled([...pendingWrites]); };
 // Optional reads (preview images) are expected to miss; don't report or toast them.
-const quietInv = (cmd, args) => Promise.resolve().then(() => T.core.invoke(cmd, args));
+const quietInv = (cmd, args) => Promise.resolve().then(() => backend(cmd, args));
 // Async UI handlers: failures are reported by inv, so only swallow the rejection.
 const guard = (fn) => (...a) => Promise.resolve().then(() => fn(...a)).catch(() => {});
 $('toast').onclick = () => { clearTimeout(toastTimer); $('toast').hidden = true; };
@@ -164,7 +167,7 @@ const applyTheme = (name, auto = settings.theme === 'system' || !themes[settings
   for (const [k, v] of Object.entries(vars)) st.setProperty(k, v);
   document.documentElement.dataset.on = onDark ? 'dark' : 'light';
   setTheme(isDark ? 'dark' : 'light');
-  if (mobile) T.core.invoke('set_bars', { color: vars['--panel'], dark: isDark }).then((i) => {
+  if (mobile) backend('set_bars', { color: vars['--panel'], dark: isDark }).then((i) => {
     for (const [k, v] of [['--sat', i?.top], ['--sab', i?.bottom], ['--sal', i?.left], ['--sar', i?.right]]) if (v != null) st.setProperty(k, `${v}px`);
   }).catch(() => {});
 };
@@ -1022,7 +1025,7 @@ $('btn-settings').onclick = guard(async () => {
       $('s-upd-go').disabled = true; $('s-upd-go').textContent = 'Check'; $('s-upd-go').onclick = checkNow;
       $('s-upd').textContent = 'Checking for updates...';
       try {
-        const r = await T.core.invoke('update_check');
+        const r = await backend('update_check');
         const at = r.commit ? ` (${r.commit.slice(0, 7)})` : '';
         $('s-upd').textContent = r.news.length ? `${r.news.length} new ${r.news.length === 1 ? 'change' : 'changes'} available${at}` : `Up to date${at}`;
         if (r.news.length) { const cmd = await inv('install_command'); $('s-upd-go').textContent = 'Update'; $('s-upd-go').onclick = () => showUpdate(r.news, cmd); }
@@ -1079,9 +1082,9 @@ async function choosePin(biometric) {
   return true;
 }
 const unlockApp = () => { document.body.classList.remove('locked'); $('lock').hidden = true; };
-const tryBiometric = () => T.core.invoke('unlock_biometric').then(unlockApp, () => $('lock-pin').focus());
+const tryBiometric = () => backend('unlock_biometric').then(unlockApp, () => $('lock-pin').focus());
 async function lockApp() {
-  const lk = await T.core.invoke('lock_state').catch(() => ({}));
+  const lk = await backend('lock_state').catch(() => ({}));
   if (!lk.enabled) return;
   document.body.classList.add('locked'); $('lock').hidden = false;
   $('lock-pin').value = ''; $('lock-err').textContent = '';
@@ -1090,7 +1093,7 @@ async function lockApp() {
 }
 $('lock-go').onclick = async () => {
   try {
-    if (await T.core.invoke('check_pin', { pin: $('lock-pin').value })) { unlockApp(); return; }
+    if (await backend('check_pin', { pin: $('lock-pin').value })) { unlockApp(); return; }
     $('lock-err').textContent = 'Wrong PIN';
   } catch (e) { $('lock-err').textContent = String(e); }
   $('lock-pin').value = ''; $('lock-pin').focus();
@@ -1111,7 +1114,7 @@ let lastUpdateCheck = 0;
 async function checkUpdate() {
   lastUpdateCheck = Date.now();
   // raw invoke: being offline is not an error worth reporting here; Settings shows it
-  const r = await T.core.invoke('update_check').catch(() => null);
+  const r = await backend('update_check').catch(() => null);
   $('btn-update').hidden = !r?.news.length;
   if (!r?.news.length) return;
   const cmd = await inv('install_command');
@@ -1127,7 +1130,7 @@ function showUpdate(news, cmd) {
       await drainWrites();
       // raw invoke: the failure is shown here with the build log, not in a toast
       try {
-        await T.core.invoke('update_now');
+        await backend('update_now');
         if (mobile) { $('u-msg').textContent = 'Confirm the install in the Android prompt.'; $('u-go').textContent = 'Update'; $('u-go').disabled = false; }
       } catch (e) {
         $('u-log').textContent = String(e); $('u-err').hidden = false;
