@@ -448,6 +448,10 @@ impl Vault {
             bail!("bad doc id");
         }
         let update = Update::decode_v1(update)?;
+        // the text a note had before its first change is its first version
+        if !self.history_dir(id).exists() {
+            self.snapshot_as(id, true);
+        }
         let before = self.sv_hex(id);
         let empty = self.doc(id).transact().state_vector().is_empty();
         let was_clean = self.meta.pushed.get(id).map_or(empty, |p| *p == before);
@@ -573,40 +577,55 @@ impl Vault {
         Self::rdir(&self.dir).join("history").join(id)
     }
 
-    /// Saved versions of a note, oldest first: (timestamp, file).
+    /// Saved versions of a note, oldest first: (timestamp, file). "<ts>.md" follows the note's
+    /// edits for a while; "<ts>.kept.md" is never replaced.
     fn versions(&self, id: &str) -> Vec<(u64, PathBuf)> {
         let mut v: Vec<(u64, PathBuf)> = std::fs::read_dir(self.history_dir(id)).into_iter().flatten().flatten()
-            .filter_map(|e| Some((e.file_name().to_str()?.strip_suffix(".md")?.parse().ok()?, e.path())))
+            .filter_map(|e| {
+                let n = e.file_name().into_string().ok()?;
+                let ts = n.strip_suffix(".kept.md").or_else(|| n.strip_suffix(".md"))?;
+                Some((ts.parse().ok()?, e.path()))
+            })
             .collect();
         v.sort();
         v
     }
 
     /// Keep the note's current text as a version on this device. The newest version follows
-    /// the note until it is HISTORY_EVERY old, then a new one starts.
-    fn snapshot(&mut self, id: &str) {
+    /// the note until it is HISTORY_EVERY old, then a new one starts; `keep` pins this one.
+    fn snapshot_as(&mut self, id: &str, keep: bool) {
         if !valid_id(id) || !self.entries().contains_key(id) {
             return;
         }
         let text = self.text(id);
         let versions = self.versions(id);
-        let now = now_secs();
+        let mut now = now_secs();
         if let Some((ts, last)) = versions.last() {
             if std::fs::read_to_string(last).ok().as_deref() == Some(text.as_str()) {
+                if keep && !last.to_string_lossy().ends_with(".kept.md") {
+                    let _ = std::fs::rename(last, last.with_extension("kept.md"));
+                }
                 return;
             }
-            if now.saturating_sub(*ts) < HISTORY_EVERY {
+            let following = !last.to_string_lossy().ends_with(".kept.md");
+            if following && now.saturating_sub(*ts) < HISTORY_EVERY {
                 let _ = std::fs::remove_file(last);
             }
+            now = now.max(ts + 1);
         }
         let dir = self.history_dir(id);
-        if std::fs::create_dir_all(&dir).is_err() || write_atomic(&dir.join(format!("{now}.md")), text.as_bytes()).is_err() {
+        let name = if keep { format!("{now}.kept.md") } else { format!("{now}.md") };
+        if std::fs::create_dir_all(&dir).is_err() || write_atomic(&dir.join(name), text.as_bytes()).is_err() {
             return;
         }
         let versions = self.versions(id);
         for (_, p) in versions.iter().take(versions.len().saturating_sub(HISTORY_LIMIT)) {
             let _ = std::fs::remove_file(p);
         }
+    }
+
+    fn snapshot(&mut self, id: &str) {
+        self.snapshot_as(id, false)
     }
 
     /// The note's saved versions, newest first.
@@ -621,18 +640,16 @@ impl Vault {
         if !valid_id(id) {
             bail!("bad id");
         }
-        std::fs::read_to_string(self.history_dir(id).join(format!("{ts}.md"))).context("version not found")
+        let dir = self.history_dir(id);
+        std::fs::read_to_string(dir.join(format!("{ts}.md"))).or_else(|_| std::fs::read_to_string(dir.join(format!("{ts}.kept.md")))).context("version not found")
     }
 
     /// Put an older version back as the note's text; the change syncs like an edit,
     /// and the text it replaces stays in the history.
     pub fn restore_version(&mut self, id: &str, ts: u64) -> Result<()> {
         let old = self.version_text(id, ts)?;
-        // the current text becomes a version of its own, and the restored text a newer one,
-        // so the next snapshot replaces the latter and the restore can be undone
-        self.snapshot(id);
-        let next = self.versions(id).last().map_or(0, |v| v.0 + 1).max(now_secs());
-        write_atomic(&self.history_dir(id).join(format!("{next}.md")), old.as_bytes())?;
+        // the text being replaced stays as a kept version, so the restore can be undone
+        self.snapshot_as(id, true);
         set_text(&self.doc(id), &old);
         self.dirty.insert(id.to_string());
         self.flush()
@@ -1459,10 +1476,23 @@ mod tests {
         v.set_text_for_test(&id, "first, edited");
         v.flush().unwrap();
         assert_eq!(v.history(&id).len(), 1, "quick edits update the newest version");
+        // a note edited for the first time keeps the text it had before
+        let other = v.create_file("o").unwrap();
+        v.set_text_for_test(&other, "original");
+        v.flush().unwrap();
+        std::fs::remove_dir_all(v.history_dir(&other)).unwrap();
+        let ed = Doc::new();
+        ed.transact_mut().apply_update(Update::decode_v1(&v.full_state(&other)).unwrap()).unwrap();
+        let before = ed.transact().state_vector();
+        ed.get_or_insert_text("t").insert(&mut ed.transact_mut(), 0, "new ");
+        v.apply_ui(&other, &ed.transact().encode_diff_v1(&before)).unwrap();
+        v.flush().unwrap();
+        let first = v.history(&other).last().unwrap().ts;
+        assert_eq!(v.version_text(&other, first).unwrap(), "original");
         // age that version past the interval, as if ten minutes went by
         let ts = v.history(&id)[0].ts;
         let hd = v.history_dir(&id);
-        std::fs::rename(hd.join(format!("{ts}.md")), hd.join(format!("{}.md", ts - HISTORY_EVERY))).unwrap();
+        std::fs::rename(hd.join(format!("{ts}.md")), hd.join(format!("{}.md", ts - HISTORY_EVERY - 5))).unwrap();
         v.set_text_for_test(&id, "second");
         v.flush().unwrap();
         let h = v.history(&id);
