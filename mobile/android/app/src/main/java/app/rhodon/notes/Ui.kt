@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -193,6 +194,11 @@ fun UpdateCard(model: AppModel) {
             Spacer(Modifier.width(12.dp))
             Text(model.updateText, Modifier.weight(1f), fontSize = 13.sp)
             TextButton({ model.installUpdate(context) }, enabled = !model.updating) { Text("Install", color = if (model.updating) p.muted else p.accent, fontWeight = FontWeight.SemiBold) }
+        }
+        if (model.updating) {
+            val bar = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 12.dp).height(6.dp).clip(RoundedCornerShape(3.dp))
+            model.updateProgress?.let { LinearProgressIndicator({ it }, bar, color = p.green, trackColor = p.bg, gapSize = 0.dp, drawStopIndicator = {}) }
+                ?: LinearProgressIndicator(bar, color = p.green, trackColor = p.bg, gapSize = 0.dp)
         }
     }
 }

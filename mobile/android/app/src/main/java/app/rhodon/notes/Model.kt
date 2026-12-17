@@ -429,6 +429,8 @@ class AppModel(private val app: Rhodon) {
     var updateBuild by mutableStateOf<Long?>(null)
     var updateText by mutableStateOf("")
     var updating by mutableStateOf(false)
+    /** Download progress 0..1 while updating; null when the size is unknown or nothing is downloading. */
+    var updateProgress by mutableStateOf<Float?>(null)
     private var offerSha = ""
 
     private fun open(path: String): HttpURLConnection {
@@ -482,7 +484,7 @@ class AppModel(private val app: Rhodon) {
                                         shown = read
                                         val mb = { b: Long -> "%.1f".format(b / 1048576.0) }
                                         val text = if (total > 0) "Downloading... ${mb(read)} / ${mb(total)} MB" else "Downloading... ${mb(read)} MB"
-                                        withContext(Dispatchers.Main) { updateText = text }
+                                        withContext(Dispatchers.Main) { updateText = text; updateProgress = if (total > 0) read.toFloat() / total else null }
                                     }
                                 }
                             }
@@ -497,6 +499,7 @@ class AppModel(private val app: Rhodon) {
                 updateText = "Update failed: ${e.message}"
             } finally {
                 updating = false
+                updateProgress = null
             }
         }
     }
