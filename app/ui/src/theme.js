@@ -14,7 +14,7 @@ export function themeVars([bg, fg, sel, cursor, red, green, yellow, blue, , , br
   let muted = mix(bg, fg, 0.55);
   for (let t = 0.6; contrast(muted, panel) < 4.5 && t < 1.05; t += 0.05) muted = mix(bg, fg, Math.min(1, t));
   const vars = {
-    '--bg': bg, '--fg': fg, '--panel': panel, '--line': mix(bg, fg, 0.14), '--muted': muted,
+    '--bg': bg, '--fg': fg, '--panel': panel, '--crust': dark ? mix(bg, '#000000', 0.3) : mix(bg, fg, 0.09), '--line': mix(bg, fg, 0.14), '--muted': muted,
     '--accent': accent, '--err': readable(red), '--ok': readable(green),
     '--on-accent': lum(accent) > 0.4 ? '#101218' : '#ffffff',
     '--hover': alpha(fg, 0.06), '--glow': alpha(fg, dark ? 0.24 : 0.16), '--accent-bg': alpha(accent, 0.18),
