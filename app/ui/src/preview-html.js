@@ -75,7 +75,7 @@ function isRemoteImage(src) {
 // A note-relative image path, with leading "./" segments normalised away.
 // No scheme, no leading slash/backslash, no empty or dot-prefixed segment, and
 // a supported raster extension. Returns the path to resolve, or null.
-function vaultPath(src) {
+export function vaultPath(src) {
   if (!src || /[\u0000-\u001f\u007f-\u009f]/.test(src)) return null;
   const path = src.replace(/^(?:\.\/)+/, '');
   if (!path || path.startsWith('/') || path.includes('\\') || SCHEME_RE.test(path)) return null;

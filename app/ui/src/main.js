@@ -29,7 +29,8 @@ import { SCALES, loadSettings, saveSettings, countWords, spellcheckAttrs } from 
 import { createInvoker, createReporter } from './ipc.js';
 import { copyEphemeral } from './clipboard.js';
 import { SafeAwareness, stalePresence } from './presence.js';
-import { sanitizePreviewHtml } from './preview-html.js';
+import { sanitizePreviewHtml, vaultPath } from './preview-html.js';
+import { livePreview } from './live-preview.js';
 import { hostBridge } from './host.js';
 
 // embedded: the phone app's editor WebView, where Kotlin draws everything around the note
@@ -174,6 +175,7 @@ applyTheme();
 const applyScale = () => { const z = mobile ? 1 : SCALES[settings.scale] ?? 1; T?.webview?.getCurrentWebview().setZoom(z).catch(() => { document.documentElement.style.zoom = z === 1 ? '' : z; }); };
 applyScale();
 const spellCompartment = new Compartment();
+const liveCompartment = new Compartment();
 
 // ---------- modal helpers ----------
 function modal(html, onMount) {
@@ -548,8 +550,8 @@ let imgTimer;
 async function loadPreviewImage(img) {
   const path = img.dataset.localSrc;
   try {
-    let src = imageCache.get(path);
-    if (!src) { src = await quietInv('read_image', { path }); imageCache.set(path, src); }
+    const src = await liveImage(path);
+    if (!src) throw new Error('unreadable');
     if (img.isConnected) img.src = src;
   } catch {
     if (!img.isConnected) return;
@@ -622,12 +624,22 @@ function closeCurrent(msg) {
   renderTree();
 }
 
+// vault images for the preview and the editor's live preview, read once
+const liveImage = (src) => {
+  const path = vaultPath(src);
+  if (!path) return Promise.resolve(null);
+  if (!imageCache.has(path)) imageCache.set(path, quietInv('read_image', { path }).catch(() => { imageCache.delete(path); return null; }));
+  return Promise.resolve(imageCache.get(path));
+};
+const liveExt = (on) => on !== false ? livePreview(liveImage) : [];
+
 const editorExtensions = (undoKeys, vaultExts, onChange) => [
   keymap.of([...closeBracketsKeymap, ...undoKeys, ...defaultKeymap, indentWithTab]),
   drawSelection(), EditorView.lineWrapping, markdownSupport, syntaxHighlighting(hl),
   closeBrackets(), markdownBrackets, markdownPairing,
   ...vaultExts, extLinkPlugin, extLinkClick, emojiPlugin, taskPlugin, taskKeymap, editingKeymap, tableField, tableKeymap,
   spellCompartment.of(EditorView.contentAttributes.of(spellcheckAttrs(settings.spellcheck))),
+  liveCompartment.of(liveExt(settings.live)),
   EditorView.updateListener.of((u) => { if (u.docChanged) { renderCount(u.state.doc); renderPreview(u.state.doc); onChange?.(); } }),
 ];
 
@@ -983,7 +995,7 @@ $('btn-settings').onclick = guard(async () => {
     <div class="set-sec">Appearance</div>
     <div class="set-group"><div class="set-row"><span><b>Theme</b><small>Click to show or hide the list</small></span><div id="s-cur"></div></div><div class="set-row desktop-only"><span><b>Interface size</b><small>Scales the whole app</small></span><div class="seg" id="s-scale">${Object.keys(SCALES).map((k) => `<button data-k="${k}" class="${k === settings.scale ? 'on' : ''}">${LABELS[k]}</button>`).join('')}</div></div></div>
     <div class="set-sec">Editor</div>
-    <div class="set-group">${toggle('s-words', 'Word count', 'Show the number of words in the title bar', settings.words)}${toggle('s-spell', 'Spell check', 'Underline misspelled words while typing', settings.spellcheck)}</div>
+    <div class="set-group">${toggle('s-words', 'Word count', 'Show the number of words in the title bar', settings.words)}${toggle('s-spell', 'Spell check', 'Underline misspelled words while typing', settings.spellcheck)}${toggle('s-live', 'Live preview', 'Hide markdown marks except on the line being edited', settings.live !== false)}</div>
     <div class="set-sec">Privacy</div>
     <div class="set-group">${toggle('s-lock', 'App lock', 'Ask for a PIN when Rhodon opens or comes back after a minute away', lk.enabled)}<div class="set-row" id="s-pin-row"${lk.enabled ? '' : ' hidden'}><span><b>PIN</b><small>Choose a new PIN</small></span><button id="s-pin">Change</button></div>${lk.canBiometric ? `<div id="s-bio-row"${lk.enabled ? '' : ' hidden'}>${toggle('s-bio', 'Fingerprint', 'Unlock with your fingerprint instead of the PIN', lk.biometric)}</div>` : ''}</div>
     <div class="set-sec">Updates</div>
@@ -1073,6 +1085,10 @@ $('btn-settings').onclick = guard(async () => {
     $('s-spell').onchange = () => {
       settings.spellcheck = $('s-spell').checked; saveSettings(settings);
       cur?.view?.dispatch({ effects: spellCompartment.reconfigure(EditorView.contentAttributes.of(spellcheckAttrs(settings.spellcheck))) });
+    };
+    $('s-live').onchange = () => {
+      settings.live = $('s-live').checked; saveSettings(settings);
+      cur?.view?.dispatch({ effects: liveCompartment.reconfigure(liveExt(settings.live)) });
     };
   });
 });
@@ -1270,6 +1286,7 @@ if (embedded) {
       settings[key] = value; saveSettings(settings);
       if (key === 'theme') applyTheme();
       if (key === 'spellcheck') cur?.view?.dispatch({ effects: spellCompartment.reconfigure(EditorView.contentAttributes.of(spellcheckAttrs(value))) });
+      if (key === 'live') cur?.view?.dispatch({ effects: liveCompartment.reconfigure(liveExt(value)) });
       if (key === 'avatar') setUser('icon', value);
     },
     save: () => cur?.save?.(),

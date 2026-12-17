@@ -88,6 +88,7 @@ fun SettingsPage(model: AppModel, activity: MainActivity) {
                 }
                 Divider()
                 Toggle("Spell check", "Underline misspelled words while typing", model.spellcheck) { model.setSetting("spellcheck", it) }
+                Toggle("Live preview", "Hide markdown marks except on the line being edited", model.live) { model.setSetting("live", it) }
             }
             Section("You")
             Group {

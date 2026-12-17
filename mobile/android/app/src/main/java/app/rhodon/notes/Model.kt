@@ -91,6 +91,7 @@ class AppModel(private val app: Rhodon) {
     var themeName by mutableStateOf(prefs.getString("theme", "system")!!)
     var systemDark by mutableStateOf(true)
     var spellcheck by mutableStateOf(true)
+    var live by mutableStateOf(true)
     var avatar by mutableStateOf("raccoon")
     var userName by mutableStateOf("")
 
@@ -172,6 +173,7 @@ class AppModel(private val app: Rhodon) {
             val o = JSONObject(unquote(raw))
             val s = o.getJSONObject("s")
             spellcheck = s.optBoolean("spellcheck", true)
+            live = s.optBoolean("live", true)
             avatar = s.optString("avatar", "raccoon")
             userName = o.optString("name")
             if (!prefs.contains("theme") && s.has("theme")) setTheme(s.getString("theme"))
@@ -209,6 +211,7 @@ class AppModel(private val app: Rhodon) {
     fun setSetting(key: String, value: Any) {
         when (key) {
             "spellcheck" -> spellcheck = value as Boolean
+            "live" -> live = value as Boolean
             "avatar" -> avatar = value as String
             "name" -> userName = value as String
         }
