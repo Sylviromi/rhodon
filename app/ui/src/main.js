@@ -1209,7 +1209,7 @@ async function saveShared({ share: text, subject }) {
       const f = files.find((x) => x.path === st.open?.note) || files.find((x) => x.id === localStorage.getItem(lastKey));
       if (f) openFile(f.id);
     } else await showWelcome(st.error);
-    if (embedded) window.RhodonHost.ready();
+    if (embedded) { window.RhodonHost.title($('title').textContent, cur?.id || ''); window.RhodonHost.ready(); }
   } catch (error) { showFatal(error); }
 })();
 

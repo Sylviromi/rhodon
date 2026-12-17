@@ -332,6 +332,8 @@ class AppModel(private val app: Rhodon) {
 
     fun openLoose(uri: Uri, name: String) {
         loose = Loose(uri, name)
+        drawerOpen = false
+        pages.clear()
         noteId = ""
         title = name
         editor?.reload()
