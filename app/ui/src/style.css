@@ -139,7 +139,9 @@ body:not(.loose) #btn-to-vaults { display:none; }
 #titlebar button:hover, #titlebar button.on { color:var(--fg); }
 #titlebar button.on { background:var(--line); }
 #title { flex:1; }
-#preview { flex:1; overflow:auto; padding:24px 16px; }
+#preview { flex:1; overflow:auto; padding:12px; }
+/* the text starts where the editor's does */
+#preview .md > :first-child { margin-top:0; }
 #preview .md { max-width:860px; margin:0 auto; line-height:1.7; }
 #preview h1, #preview h2 { border-bottom:1px solid var(--line); padding-bottom:.25em; }
 #preview a { color:var(--accent); cursor:pointer; }
@@ -265,7 +267,7 @@ body.mobile { padding:0 var(--sar, 0px) 0 var(--sal, 0px); box-sizing:border-box
 body.mobile #titlebar { box-sizing:border-box; height:calc(46px + var(--sat, 0px)); padding-top:var(--sat, 0px); }
 body.mobile #welcome { padding-bottom:var(--sab, 0px); }
 /* notes scroll on under the navigation bar */
-body.mobile #preview { padding-bottom:calc(24px + var(--sab, 0px)); }
+body.mobile #preview { padding:8px 10px calc(24px + var(--sab, 0px)); }
 body.mobile aside { padding:var(--sat, 0px) 0 var(--sab, 0px) var(--sal, 0px); box-sizing:border-box; }
 body.mobile #toast { bottom:calc(18px + var(--sab, 0px)); }
 body.mobile #lock { padding:var(--sat, 0px) 0 var(--sab, 0px); }

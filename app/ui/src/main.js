@@ -306,8 +306,6 @@ function dragGhost(e, row) {
 }
 
 const wrap = (m) => (m ? `<span class="marks">${m}</span>` : '');
-const recentIds = () => { try { return JSON.parse(localStorage.getItem('recent:' + lastKey)) || []; } catch { return []; } };
-const heading = (text) => Object.assign(document.createElement('div'), { className: 'res-head', textContent: text });
 
 function renderTree() {
   const el = $('tree'); const rows = [];
@@ -316,20 +314,6 @@ function renderTree() {
     const m = peerDots(f.id) + (unread.has(f.id) ? dot : '');
     marks.set(f.id, m);
     if (m) f.path.split('/').slice(0, -1).reduce((p, d) => (dirMarks.set(p += d, (dirMarks.get(p) || '') + m), p + '/'), '');
-  }
-  // phones get the last few notes above the tree, since the drawer is the only way to move between notes
-  const recent = mobile ? recentIds().map((id) => files.find((f) => f.id === id)).filter((f) => f && f.id !== cur?.id).slice(0, 5) : [];
-  if (recent.length) {
-    rows.push(heading('Recent'));
-    for (const f of recent) {
-      const row = document.createElement('div');
-      const dir = f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/')) : '';
-      row.className = 'node file';
-      row.innerHTML = `${ICON.note}<span class="name">${esc(baseName(f.path))}</span>${dir ? `<span class="res-dir">${esc(dir)}</span>` : ''}`;
-      row.onclick = () => openFile(f.id);
-      rows.push(row);
-    }
-    rows.push(heading('All notes'));
   }
   for (const r of flatten(buildTree(), openFolders)) {
     const row = document.createElement('div');
@@ -463,9 +447,10 @@ async function newFolder(parent) {
   await call('create_dir', { path: joinPath(parent, n.replace(/^\/+|\/+$/g, '')) });
 }
 async function renameFile(f) {
-  // select just the name, so typing replaces it and keeps the folder and extension
-  const p = await askText('Rename / move', f.path, [f.path.lastIndexOf('/') + 1, f.path.length - (f.path.endsWith('.md') ? 3 : 0)]);
-  if (!p || p === f.path) return;
+  // the box shows the path without .md and selects just the name, so typing replaces it and keeps the folder
+  const shown = f.path.replace(/\.md$/, '');
+  const p = await askText('Rename / move', shown, [shown.lastIndexOf('/') + 1, shown.length]);
+  if (!p || p === shown) return;
   await call('rename_file', { id: f.id, path: p.endsWith('.md') ? p : p + '.md' });
 }
 async function renameDir(d) {
@@ -541,6 +526,8 @@ const searchTag = (name) => {
 const [tagPlugin, tagClick] = tagExtensions(searchTag);
 
 marked.use({
+  // a newline in the editor is a line break in the preview, as in Obsidian
+  breaks: true,
   renderer: { html: ({ text }) => esc(text), checkbox: ({ checked }) => `<input type="checkbox" class="cm-task-box"${checked ? ' checked' : ''}>` },
   extensions: [
     {
@@ -755,7 +742,6 @@ async function openFile(id) {
   const mine = { id, path: f.path, ydoc, awareness, view: null };
   cur = mine;
   localStorage.setItem(lastKey, id);
-  localStorage.setItem('recent:' + lastKey, JSON.stringify([id, ...recentIds().filter((x) => x !== id)].slice(0, 10)));
   $('title').textContent = f.path; renderTree();
   ydoc.on('update', (u, origin) => { if (origin !== 'remote') fire('doc_update', { id, update: toB64(u) }); });
   awareness.on('update', ({ added, updated, removed }, origin) => {
