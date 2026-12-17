@@ -113,6 +113,16 @@ impl Session {
                 }
             }));
         }
+        // the daily copy of the notes, while this vault is open
+        let (config, bv) = (self.config.clone(), v.clone());
+        tasks.push(tokio::spawn(async move {
+            loop {
+                if let Err(err) = daily_backup(&config, &bv).await {
+                    eprintln!("backup failed: {err}");
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+            }
+        }));
         let _ = std::fs::write(self.config.join("last_vault"), path.to_string_lossy().as_bytes());
         self.remember_vault(&path);
         *self.net.lock().unwrap() = None;
@@ -376,6 +386,31 @@ impl Session {
                 to(self.with_vault(|v, _| Ok(v.backlinks(&path).into_iter().map(|(id, path, l)| json!({ "id": id, "path": path, "lines": lines(l) })).collect::<Vec<_>>())).await?)
             }
             "invite" => to(self.with_vault(|v, _| v.invite()).await?),
+            "history" => {
+                let id: String = arg(&a, "id")?;
+                to(self.with_vault(|v, _| Ok(v.history(&id))).await?)
+            }
+            "version_text" => {
+                let (id, ts) = (arg::<String>(&a, "id")?, arg::<u64>(&a, "ts")?);
+                to(self.with_vault(|v, _| v.version_text(&id, ts)).await?)
+            }
+            "restore_version" => {
+                let (id, ts) = (arg::<String>(&a, "id")?, arg::<u64>(&a, "ts")?);
+                to(self.edit(|v| v.restore_version(&id, ts)).await?)
+            }
+            "backup_state" => {
+                let b = read_backup(&self.config);
+                let name = self.with_vault(|v, _| Ok(v.dir.file_name().map(|n| n.to_string_lossy().to_string()))).await.ok().flatten();
+                let last = b.dir.as_ref().zip(name).and_then(|(d, n)| backups(&Path::new(d).join(n)).pop());
+                Ok(json!({ "dir": b.dir, "keep": b.keep, "last": last }))
+            }
+            "set_backup" => {
+                let dir: Option<String> = arg(&a, "dir")?;
+                let b = Backup { dir: dir.filter(|d| !d.trim().is_empty()), ..read_backup(&self.config) };
+                std::fs::write(self.config.join("backup.json"), serde_json::to_vec(&b).map_err(e)?).map_err(e)?;
+                let v = self.h.lock().await.as_ref().map(|h| h.v.clone()).ok_or("no vault open")?;
+                to(daily_backup(&self.config, &v).await?)
+            }
             "lock_state" => {
                 let lock = self.read_lock();
                 Ok(json!({ "enabled": lock.is_some(), "biometric": lock.is_some_and(|l| l.biometric) }))
@@ -390,6 +425,61 @@ impl Session {
             _ => Err(format!("unknown command {cmd}")),
         }
     }
+}
+
+/// Where the daily copy of the notes goes, and how many days to keep.
+#[derive(Serialize, Deserialize)]
+struct Backup {
+    dir: Option<String>,
+    keep: usize,
+}
+
+fn read_backup(config: &Path) -> Backup {
+    std::fs::read(config.join("backup.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Backup { dir: None, keep: 14 })
+}
+
+/// Dated copies under one vault's backup folder, oldest first.
+fn backups(root: &Path) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(root).into_iter().flatten().flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| n.len() == 10 && n.as_bytes()[4] == b'-' && n.as_bytes()[7] == b'-')
+        .collect();
+    v.sort();
+    v
+}
+
+/// The date of a unix time as YYYY-MM-DD (UTC), by Howard Hinnant's civil-from-days.
+fn date(secs: u64) -> String {
+    let z = (secs / 86400) as i64 + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    format!("{:04}-{m:02}-{d:02}", yoe + era * 400 + i64::from(m <= 2))
+}
+
+/// Once a day, write the open vault as plain markdown to <backup dir>/<vault>/<date>/ and
+/// keep the newest `keep` copies. Returns the folder written, if any.
+async fn daily_backup(config: &Path, v: &Shared) -> R<Option<String>> {
+    let b = read_backup(config);
+    let Some(dir) = b.dir else { return Ok(None) };
+    let mut v = v.lock().await;
+    let name = v.dir.file_name().ok_or("vault has no name")?.to_string_lossy().to_string();
+    let root = Path::new(&dir).join(name);
+    let today = date(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(e)?.as_secs());
+    if backups(&root).contains(&today) {
+        return Ok(None);
+    }
+    let out = root.join(&today);
+    v.export_markdown(&out).map_err(e)?;
+    let all = backups(&root);
+    for old in all.iter().take(all.len().saturating_sub(b.keep.max(1))) {
+        let _ = std::fs::remove_dir_all(root.join(old));
+    }
+    Ok(Some(out.to_string_lossy().into()))
 }
 
 // App lock: a salted PIN hash (and the fingerprint choice) in the config folder.
@@ -499,6 +589,13 @@ mod tests {
         assert_eq!(pin_wait(5), Some(std::time::Duration::from_secs(30)));
         assert_eq!(pin_wait(7), Some(std::time::Duration::from_secs(120)));
         assert!(pin_wait(100).is_some(), "no overflow");
+    }
+
+    #[test]
+    fn dates() {
+        assert_eq!(date(0), "1970-01-01");
+        assert_eq!(date(951_782_400), "2000-02-29");
+        assert_eq!(date(1_797_523_358), "2026-12-17");
     }
 
     #[test]

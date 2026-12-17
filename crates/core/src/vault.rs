@@ -100,6 +100,11 @@ fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
 }
 
 const TRASH_LIMIT: usize = 200;
+/// Note history: a new version at most this often while a note keeps changing, and this many kept per note.
+const HISTORY_EVERY: u64 = 600;
+const HISTORY_LIMIT: usize = 100;
+/// A scan that finds at least this many notes missing, and more than half of them, puts them back instead of deleting.
+const MASS_DELETE: usize = 3;
 const IMPORT_SIZE_LIMIT: u64 = 2 * 1024 * 1024;
 
 fn now_secs() -> u64 {
@@ -112,6 +117,13 @@ struct TrashEntry {
     path: String,
     text: String,
     deleted_at: u64,
+}
+
+/// A saved version of a note (see `Vault::history`).
+#[derive(Serialize)]
+pub struct Version {
+    pub ts: u64,
+    pub size: u64,
 }
 
 /// A note kept in the local trash after it was deleted.
@@ -459,6 +471,7 @@ impl Vault {
         }
         for id in std::mem::take(&mut self.dirty) {
             self.save_doc(&id)?;
+            self.snapshot(&id);
         }
         self.write_disk()
     }
@@ -520,9 +533,22 @@ impl Vault {
     /// Best-effort local copy of a note about to be deleted. Deleting still syncs.
     fn push_trash(&mut self, id: &str) {
         let Some(path) = self.entries().get(id).cloned() else { return };
-        let entry = TrashEntry { id: id.to_string(), path, text: self.text(id), deleted_at: now_secs() };
+        self.trash_note(id, &path);
+    }
+
+    /// Keep a deleted note's last text in this device's trash, whoever deleted it
+    /// (this app, a file manager, or another device). Once per deletion.
+    fn trash_note(&mut self, id: &str, path: &str) {
+        let entry = TrashEntry { id: id.to_string(), path: path.to_string(), text: self.text(id), deleted_at: now_secs() };
         let dir = self.trash_dir();
         if std::fs::create_dir_all(&dir).is_err() {
+            return;
+        }
+        let already = std::fs::read_dir(&dir).into_iter().flatten().flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(&format!("-{id}.json")))
+            .filter_map(|e| serde_json::from_slice::<TrashEntry>(&std::fs::read(e.path()).ok()?).ok())
+            .any(|t| t.text == entry.text);
+        if already {
             return;
         }
         let name = format!("{}-{id}.json", entry.deleted_at);
@@ -541,6 +567,75 @@ impl Vault {
                 let _ = std::fs::remove_file(dir.join(n));
             }
         }
+    }
+
+    fn history_dir(&self, id: &str) -> PathBuf {
+        Self::rdir(&self.dir).join("history").join(id)
+    }
+
+    /// Saved versions of a note, oldest first: (timestamp, file).
+    fn versions(&self, id: &str) -> Vec<(u64, PathBuf)> {
+        let mut v: Vec<(u64, PathBuf)> = std::fs::read_dir(self.history_dir(id)).into_iter().flatten().flatten()
+            .filter_map(|e| Some((e.file_name().to_str()?.strip_suffix(".md")?.parse().ok()?, e.path())))
+            .collect();
+        v.sort();
+        v
+    }
+
+    /// Keep the note's current text as a version on this device. The newest version follows
+    /// the note until it is HISTORY_EVERY old, then a new one starts.
+    fn snapshot(&mut self, id: &str) {
+        if !valid_id(id) || !self.entries().contains_key(id) {
+            return;
+        }
+        let text = self.text(id);
+        let versions = self.versions(id);
+        let now = now_secs();
+        if let Some((ts, last)) = versions.last() {
+            if std::fs::read_to_string(last).ok().as_deref() == Some(text.as_str()) {
+                return;
+            }
+            if now.saturating_sub(*ts) < HISTORY_EVERY {
+                let _ = std::fs::remove_file(last);
+            }
+        }
+        let dir = self.history_dir(id);
+        if std::fs::create_dir_all(&dir).is_err() || write_atomic(&dir.join(format!("{now}.md")), text.as_bytes()).is_err() {
+            return;
+        }
+        let versions = self.versions(id);
+        for (_, p) in versions.iter().take(versions.len().saturating_sub(HISTORY_LIMIT)) {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+
+    /// The note's saved versions, newest first.
+    pub fn history(&self, id: &str) -> Vec<Version> {
+        if !valid_id(id) {
+            return vec![];
+        }
+        self.versions(id).into_iter().rev().map(|(ts, p)| Version { ts, size: std::fs::metadata(p).map(|m| m.len()).unwrap_or(0) }).collect()
+    }
+
+    pub fn version_text(&self, id: &str, ts: u64) -> Result<String> {
+        if !valid_id(id) {
+            bail!("bad id");
+        }
+        std::fs::read_to_string(self.history_dir(id).join(format!("{ts}.md"))).context("version not found")
+    }
+
+    /// Put an older version back as the note's text; the change syncs like an edit,
+    /// and the text it replaces stays in the history.
+    pub fn restore_version(&mut self, id: &str, ts: u64) -> Result<()> {
+        let old = self.version_text(id, ts)?;
+        // the current text becomes a version of its own, and the restored text a newer one,
+        // so the next snapshot replaces the latter and the restore can be undone
+        self.snapshot(id);
+        let next = self.versions(id).last().map_or(0, |v| v.0 + 1).max(now_secs());
+        write_atomic(&self.history_dir(id).join(format!("{next}.md")), old.as_bytes())?;
+        set_text(&self.doc(id), &old);
+        self.dirty.insert(id.to_string());
+        self.flush()
     }
 
     pub fn list_trash(&self) -> Vec<Trashed> {
@@ -942,9 +1037,37 @@ impl Vault {
         let atts = self.attachments();
         let mut by_path: HashMap<String, String> = entries.iter().map(|(i, p)| (p.clone(), i.clone())).collect();
         let mut changed = vec![];
-        for (id, path) in self.meta.synced.clone() {
-            let gone = (entries.get(&id) == Some(&path) && !disk.contains_key(&path)) || (atts.get(&id) == Some(&path) && !imgs.contains(&path));
-            if gone {
+        let gone: Vec<(String, String)> = self.meta.synced.clone().into_iter()
+            .filter(|(id, path)| (entries.get(id) == Some(path) && !disk.contains_key(path)) || (atts.get(id) == Some(path) && !imgs.contains(path)))
+            .collect();
+        // a note that vanished while a new file with the same text appeared was moved, not deleted
+        let mut fresh: HashMap<&str, String> = disk.iter().filter(|(p, _)| !by_path.contains_key(*p) && safe_path(p)).map(|(p, t)| (t.as_str(), p.clone())).collect();
+        let mut gone_left = vec![];
+        for (id, path) in gone {
+            let to = if is_image(&path) { None } else { fresh.remove(self.text(&id).as_str()) };
+            match to {
+                Some(to) => {
+                    self.manifest_set(&id, Some(&to))?;
+                    by_path.remove(&path);
+                    by_path.insert(to.clone(), id.clone());
+                    self.meta.synced.insert(id, to.clone());
+                    changed.push(to);
+                }
+                None => gone_left.push((id, path)),
+            }
+        }
+        let gone = gone_left;
+        let notes_gone = gone.iter().filter(|(_, p)| !is_image(p)).count();
+        if notes_gone >= MASS_DELETE && notes_gone * 2 > entries.len() {
+            // most of the vault vanished from disk at once: a wiped or half-synced folder, not deletions
+            // to send to every device; write the notes back instead
+            eprintln!("{notes_gone} of {} notes are missing from {}; putting them back", entries.len(), self.dir.display());
+            self.write_disk_locked()?;
+        } else {
+            for (id, path) in gone {
+                if !is_image(&path) {
+                    self.trash_note(&id, &path);
+                }
                 self.manifest_set(&id, None)?;
                 by_path.remove(&path);
                 self.meta.synced.remove(&id);
@@ -1056,6 +1179,9 @@ impl Vault {
         for (id, path) in self.meta.synced.clone() {
             if !entries.contains_key(&id) {
                 if safe_path(&path) {
+                    if !is_image(&path) {
+                        self.trash_note(&id, &path);
+                    }
                     let _ = std::fs::remove_file(self.dir.join(&path));
                     prune_empty(&self.dir, &path, &dirs);
                 }
@@ -1257,6 +1383,97 @@ mod tests {
         assert!(v.rename_dir("c", "c/x").is_err());
         v.delete_dir("c").unwrap();
         assert!(v.entries().is_empty() && v.dirs().is_empty() && !dir.join("c").exists());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn deletions_from_anywhere_land_in_the_trash_once() {
+        let base = std::env::temp_dir().join(format!("rhodon-deltrash-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (da, db) = (base.join("a"), base.join("b"));
+        let mut a = Vault::create(&da, None, None).unwrap();
+        let mut b = Vault::join(&db, &a.invite().unwrap()).unwrap();
+        let (x, y) = (a.create_file("x").unwrap(), a.create_file("y").unwrap());
+        a.set_text_for_test(&x, "from a");
+        a.set_text_for_test(&y, "kept");
+        a.flush().unwrap();
+        exchange(&mut a, &mut b);
+        b.write_disk().unwrap();
+        a.delete_file(&x).unwrap();
+        assert_eq!(a.list_trash().len(), 1, "deleting in the app trashes once");
+        exchange(&mut a, &mut b);
+        b.write_disk().unwrap();
+        assert!(!db.join("x.md").exists());
+        let t = b.list_trash();
+        assert_eq!((t.len(), t[0].path.as_str()), (1, "x.md"), "a note deleted on another device is in this trash too");
+        let back = b.restore_trash(&t[0].key).unwrap();
+        assert_eq!(b.text(&back), "from a");
+        // a file deleted on disk goes to the trash as well
+        std::fs::remove_file(da.join("y.md")).unwrap();
+        a.scan_disk().unwrap();
+        assert!(a.list_trash().iter().any(|t| t.path == "y.md"));
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
+    fn most_notes_vanishing_at_once_are_put_back() {
+        let dir = std::env::temp_dir().join(format!("rhodon-mass-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut v = Vault::create(&dir, None, None).unwrap();
+        for n in ["a", "b", "c", "d"] {
+            let id = v.create_file(n).unwrap();
+            v.set_text_for_test(&id, n);
+        }
+        v.flush().unwrap();
+        for n in ["a", "b", "c"] {
+            std::fs::remove_file(dir.join(format!("{n}.md"))).unwrap();
+        }
+        v.scan_disk().unwrap();
+        assert_eq!(v.entries().len(), 4, "nothing deleted");
+        assert_eq!(std::fs::read_to_string(dir.join("b.md")).unwrap(), "b", "files written back");
+        std::fs::remove_file(dir.join("a.md")).unwrap();
+        v.scan_disk().unwrap();
+        assert_eq!(v.entries().len(), 3, "one file deleted on disk is a normal deletion");
+        // moving every note into a folder on disk keeps them, with their ids
+        let ids: BTreeMap<String, String> = v.entries();
+        std::fs::create_dir_all(dir.join("moved")).unwrap();
+        for n in ["b", "c", "d"] {
+            std::fs::rename(dir.join(format!("{n}.md")), dir.join(format!("moved/{n}.md"))).unwrap();
+        }
+        v.scan_disk().unwrap();
+        let after = v.entries();
+        assert_eq!(after.len(), 3, "no duplicates: {after:?}");
+        assert!(ids.keys().all(|id| after.get(id).is_some_and(|p| p.starts_with("moved/"))));
+        assert!(!dir.join("b.md").exists());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn history_keeps_versions_and_restores_them() {
+        let dir = std::env::temp_dir().join(format!("rhodon-history-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut v = Vault::create(&dir, None, None).unwrap();
+        let id = v.create_file("n").unwrap();
+        v.set_text_for_test(&id, "first");
+        v.flush().unwrap();
+        v.set_text_for_test(&id, "first, edited");
+        v.flush().unwrap();
+        assert_eq!(v.history(&id).len(), 1, "quick edits update the newest version");
+        // age that version past the interval, as if ten minutes went by
+        let ts = v.history(&id)[0].ts;
+        let hd = v.history_dir(&id);
+        std::fs::rename(hd.join(format!("{ts}.md")), hd.join(format!("{}.md", ts - HISTORY_EVERY))).unwrap();
+        v.set_text_for_test(&id, "second");
+        v.flush().unwrap();
+        let h = v.history(&id);
+        assert_eq!(h.len(), 2);
+        assert_eq!(v.version_text(&id, h[1].ts).unwrap(), "first, edited");
+        v.restore_version(&id, h[1].ts).unwrap();
+        assert_eq!(v.text(&id), "first, edited");
+        assert_eq!(std::fs::read_to_string(dir.join("n.md")).unwrap(), "first, edited");
+        let texts: Vec<String> = v.history(&id).iter().map(|x| v.version_text(&id, x.ts).unwrap()).collect();
+        assert!(texts.contains(&"second".to_string()), "the replaced text stays in the history: {texts:?}");
+        assert!(v.version_text("../x", 1).is_err());
         std::fs::remove_dir_all(&dir).ok();
     }
 
