@@ -146,6 +146,50 @@ async fn update_now(app: AppHandle) -> R<()> {
     Ok(())
 }
 
+/// The desktop's own colours for the "System" theme, as a theme entry (bg, fg, selection, cursor,
+/// red, green, yellow, blue, magenta, cyan, bright blue). Read from the GTK 4 user stylesheet,
+/// where Caelestia, matugen and similar tools write the libadwaita colour names; None without one.
+#[tauri::command]
+fn system_colors(app: AppHandle) -> Option<Vec<String>> {
+    let css = std::fs::read_to_string(app.path().config_dir().ok()?.join("gtk-4.0/gtk.css")).ok()?;
+    gtk_colors(&css)
+}
+
+fn gtk_colors(css: &str) -> Option<Vec<String>> {
+    let defs: std::collections::HashMap<&str, &str> = css
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("@define-color "))
+        .filter_map(|l| l.trim_end_matches(';').split_once(' '))
+        .map(|(k, v)| (k, v.trim()))
+        .collect();
+    // follow @references a few steps; only plain #rrggbb values count
+    let get = |name: &str| {
+        let mut v = *defs.get(name)?;
+        for _ in 0..4 {
+            match v.strip_prefix('@') {
+                Some(r) => v = defs.get(r)?,
+                None => break,
+            }
+        }
+        (v.len() == 7 && v.starts_with('#') && v[1..].chars().all(|c| c.is_ascii_hexdigit())).then(|| v.to_lowercase())
+    };
+    let (bg, fg, accent) = (get("window_bg_color")?, get("window_fg_color")?, get("accent_color").or_else(|| get("accent_bg_color"))?);
+    let or = |names: &[&str], fallback: &str| names.iter().find_map(|n| get(n)).unwrap_or_else(|| fallback.to_string());
+    Some(vec![
+        bg,
+        fg.clone(),
+        or(&["accent_bg_color"], &accent),
+        fg,
+        or(&["error_color", "destructive_color", "red_3"], "#e66868"),
+        or(&["success_color", "green_3"], "#6fd49a"),
+        or(&["warning_color", "yellow_3"], "#e0b86d"),
+        accent.clone(),
+        or(&["purple_3"], "#c49de0"),
+        or(&["teal_3", "blue_2"], "#7fd4cf"),
+        accent,
+    ])
+}
+
 #[cfg(debug_assertions)]
 #[tauri::command]
 fn debug_log(app: AppHandle, msg: String) {
@@ -220,7 +264,7 @@ pub fn run() {
     .plugin(tauri_plugin_dialog::init())
     .plugin(tauri_plugin_opener::init())
     .manage(AppState::default())
-    .invoke_handler(tauri::generate_handler![call, app_state, open_url, read_loose, write_loose, update_check, install_command, update_now, debug_log])
+    .invoke_handler(tauri::generate_handler![call, app_state, system_colors, open_url, read_loose, write_loose, update_check, install_command, update_now, debug_log])
     .build(tauri::generate_context!())
     .expect("error building app")
     .run(|app, ev| {
@@ -228,4 +272,19 @@ pub fn run() {
             tauri::async_runtime::block_on(app.state::<Session>().flush());
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::gtk_colors;
+
+    #[test]
+    fn reads_libadwaita_colours_following_references() {
+        let css = "@define-color accent_color #B7C4FF;\n@define-color window_bg_color @base;\n@define-color base #131317;\n@define-color window_fg_color #e4e1e7;\n@define-color error_color alpha(@red, 0.5);";
+        let c = gtk_colors(css).unwrap();
+        assert_eq!(c.len(), 11);
+        assert_eq!((c[0].as_str(), c[1].as_str(), c[7].as_str()), ("#131317", "#e4e1e7", "#b7c4ff"));
+        assert_eq!(c[4], "#e66868", "a computed colour falls back");
+        assert!(gtk_colors("@define-color accent_color #fff000;").is_none(), "no window colours, no theme");
+    }
 }

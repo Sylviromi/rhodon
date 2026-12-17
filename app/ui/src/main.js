@@ -68,7 +68,7 @@ function showIpcError({ cmd, error, message, suppressed }) {
 }
 const reporter = createReporter(showIpcError);
 // the desktop window handles these itself; every vault command goes through `call` (rhodon-session)
-const PLATFORM = new Set(['app_state', 'open_url', 'read_loose', 'write_loose', 'update_check', 'install_command', 'update_now', 'debug_log']);
+const PLATFORM = new Set(['app_state', 'system_colors', 'open_url', 'read_loose', 'write_loose', 'update_check', 'install_command', 'update_now', 'debug_log']);
 const backend = (cmd, args) => (PLATFORM.has(cmd) ? T.core.invoke(cmd, args) : T.core.invoke('call', { cmd, args: args ?? {} }));
 const inv = createInvoker(backend, reporter);
 // Fire-and-forget calls: the failure is already reported, don't leak a rejection.
@@ -163,6 +163,12 @@ const applyTheme = (name, auto = settings.theme === 'system' || !themes[settings
   setTheme(isDark ? 'dark' : 'light');
 };
 dark.onchange = () => { applyTheme(); renderTree(); };
+// desktop: "System" follows the desktop's own colours (GTK 4 stylesheet), checked again whenever the window comes back
+const loadSystemColors = () => quietInv('system_colors').then((c) => {
+  if (JSON.stringify(c ?? null) === JSON.stringify(systemColors)) return;
+  systemColors = c ?? null; applyTheme(); renderTree();
+}).catch(() => {});
+if (!embedded) { loadSystemColors(); window.addEventListener('focus', loadSystemColors); }
 applyTheme();
 // phones follow Android's own font and display size instead
 const applyScale = () => { const z = mobile ? 1 : SCALES[settings.scale] ?? 1; T?.webview?.getCurrentWebview().setZoom(z).catch(() => { document.documentElement.style.zoom = z === 1 ? '' : z; }); };
@@ -931,7 +937,7 @@ $('btn-settings').onclick = guard(async () => {
   const isAuto = () => settings.theme === 'system' || !themes[settings.theme];
   const autoName = () => (dark.matches ? 'Catppuccin Mocha' : 'Catppuccin Latte');
   const tile = (name, label, kind) => {
-    const [bg, fg, , , ...pal] = themes[name];
+    const [bg, fg, , , ...pal] = label === 'System' && systemColors ? systemColors : themes[name];
     const border = mix(bg, fg, 0.25);
     return `<div class="tp-item" data-n="${esc(label === 'System' ? 'system' : name)}" style="background:${bg};color:${fg};border-color:${border}"><span class="tp-dots">${pal.slice(0, 5).map((c) => `<i style="background:${c}"></i>`).join('')}<span class="tp-kind">${kind}</span></span><span class="tp-name">${esc(label)}</span></div>`;
   };

@@ -11,12 +11,14 @@ touch "$ROOT/app/src-tauri/src/lib.rs"
 cargo build -q -p rhodon-app -p rhodon-cli --manifest-path "$ROOT/Cargo.toml"
 $B/rhodon init "$D/A" >/dev/null; $B/rhodon init "$D/B" >/dev/null
 echo "# in A" > "$D/A/a.md"; echo "# in B" > "$D/B/b.md"
+# GTKCSS=file stands in for the desktop's GTK 4 stylesheet ("System" theme colours)
+[ -z "$GTKCSS" ] || { mkdir -p "$D/cfg/gtk-4.0"; cp "$GTKCSS" "$D/cfg/gtk-4.0/gtk.css"; }
 printf "$D/A\n$D/B" > "$D/cfg/app.rhodon.notes/vaults"; printf "$D/A" > "$D/cfg/app.rhodon.notes/last_vault"
 export RHODON_TEST_DIR=$D RHODON_TEST_INVITE=$($B/rhodon invite "$D/B")
 sed "s|@D@|$D|g; s|@INV@|$RHODON_TEST_INVITE|g" "$1" > "$D/cfg/app.rhodon.notes/eval.js"
 XDG_RUNTIME_DIR=$RT weston --backend=headless --width=1280 --height=800 --shell=kiosk --renderer=pixman --debug --socket=$SOCK --no-config >"$D/weston.log" 2>&1 & W=$!
 sleep 2
-XDG_RUNTIME_DIR=$RT WAYLAND_DISPLAY=$SOCK GDK_BACKEND=wayland WEBKIT_DISABLE_COMPOSITING_MODE=1 XDG_CONFIG_HOME=$D/cfg \
+XDG_RUNTIME_DIR=$RT WAYLAND_DISPLAY=$SOCK GDK_BACKEND=wayland WEBKIT_DISABLE_COMPOSITING_MODE=1 XDG_CONFIG_HOME=$D/cfg XDG_DATA_HOME=$D/data \
   timeout ${WAIT:-20} unshare -rn $B/rhodon-app >"$D/app.log" 2>&1 &
 A=$!
 if [ -n "$SHOT" ]; then
