@@ -5,6 +5,21 @@ publishes the section for a tag as its release notes, and the in-app update
 popup shows it: write a `## vX.Y.Z` section before tagging (CI refuses tags
 without one). Keep it to what users notice, one line each.
 
+## v0.6.0
+
+- Export and the daily backup now include the calendar (calendar.json); importing that folder brings the events back
+- Whiteboards, scrolling and resizing are much smoother on laptops with NVIDIA graphics
+- Right-click menus are Rhodon's own everywhere: cut, copy, paste and formatting (bold, headings, lists, tasks...) in the editor
+- New setting: download updates automatically (off by default); Rhodon tells you when one is ready and offers a restart
+- Event times use the 24-hour clock; type 930, 9:30 or 21.15
+- Fixed: double-clicking the title bar maximized and restored the window at once
+- Fixed: the whiteboard text tool did nothing on the desktop
+- Fixed: tasks written as "- []" showed wrong in the rendered view, and ticking boxes there ticked the wrong one
+- Fixed: the rendered view now lays out like the editor (blank lines, bullets, numbers, quotes, code)
+- Whiteboards: the live arrow shows while linking, arrows stay on cards while they move, and files take their folder's colour
+- Turkish public holidays
+- Phone: the new event form opens without stuttering; taps at the left edge, calendar swipes and Back work as expected
+
 ## v0.5.1
 
 - Fixed: on GNOME (Fedora, Ubuntu) parts of the window stayed see-through; the window now has square corners there
