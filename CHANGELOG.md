@@ -5,6 +5,10 @@ publishes the section for a tag as its release notes, and the in-app update
 popup shows it: write a `## vX.Y.Z` section before tagging (CI refuses tags
 without one). Keep it to what users notice, one line each.
 
+## v0.5.1
+
+- Fixed: on GNOME (Fedora, Ubuntu) parts of the window stayed see-through; the window now has square corners there
+
 ## v0.5.0
 
 - Whiteboards: draw arrows, rectangles and ellipses (A, R, O) instead of freehand lines; shapes move, resize, take colours and link like cards
