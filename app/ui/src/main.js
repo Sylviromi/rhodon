@@ -843,6 +843,10 @@ function closeCalendar(msg) {
 }
 
 // ---------- whiteboards ----------
+async function saveBoardImage(f) {
+  if (f.size > 8 * 1024 * 1024) { toast(`${f.name || 'Image'} is larger than 8 MB`, { error: true }); return null; }
+  return inv('save_attachment', { name: f.name || 'image', data: toB64(new Uint8Array(await f.arrayBuffer())) }).catch(() => null);
+}
 // what a board needs from the app: notes to link, images to show and upload
 const boardUi = (id) => ({
   key: 'board:' + id,
@@ -851,16 +855,13 @@ const boardUi = (id) => ({
   markdown: (text) => sanitizePreviewHtml(marked.parse(text)),
   noteText: async (nid) => { const d = new Y.Doc(); Y.applyUpdate(d, fromB64(await quietInv('open_doc', { id: nid }))); const t = d.getText('t').toString(); d.destroy(); return t; },
   loadImage: liveImage,
+  saveImage: saveBoardImage,
   pickImage: () => new Promise((res) => {
     const input = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*' });
-    input.onchange = async () => {
-      const f = imagesOf(input.files)[0];
-      if (!f) return res(null);
-      if (f.size > 8 * 1024 * 1024) { toast(`${f.name || 'Image'} is larger than 8 MB`, { error: true }); return res(null); }
-      res(await inv('save_attachment', { name: f.name || 'image', data: toB64(new Uint8Array(await f.arrayBuffer())) }).catch(() => null));
-    };
+    input.onchange = () => { const f = imagesOf(input.files)[0]; res(f ? saveBoardImage(f) : null); };
     input.click();
   }),
+  ask: (title, value) => askText(title, value),
   pickNote: () => new Promise((res) => {
     modal(`<input id="pn" placeholder="Note for the card..."><div id="pn-list" style="margin-top:8px;max-height:50vh;overflow:auto"></div>`, (close) => {
       const notes = files.filter((f) => !isBoard(f.path));

@@ -1,5 +1,5 @@
-// A whiteboard (.canvas file): an endless board of note cards, text blocks, images and freehand
-// strokes, with arrows between them. One Yjs doc per board: "nodes" and "edges", each a map of
+// A whiteboard (.canvas file): an endless board of note cards, text blocks, images, rectangles,
+// ellipses and free arrows, with arrows between them. One Yjs doc per board: "nodes" and "edges", each a map of
 // id -> Y.Map, so two devices moving different things merge like two people typing in a note.
 // The Rust side mirrors the board to disk in Obsidian's .canvas JSON shape (see vault.rs content()).
 import * as Y from 'yjs';
@@ -36,20 +36,33 @@ export function curve(p, q) {
   return { d: `M${p.x} ${p.y}C${c1.x} ${c1.y} ${c2.x} ${c2.y} ${q.x} ${q.y}`, mid };
 }
 
+/** An arrow from side point p to side point t: the curve, its head at t, and its middle for a label. */
+export function arrowParts(p, t) {
+  // the curve stops at the base of the head, drawn here rather than as an SVG marker WebKit cannot colour
+  const q = { ...t, x: t.x + t.dx * 11, y: t.y + t.dy * 11 }, { d, mid } = curve(p, q);
+  return { d, mid, head: `${t.x},${t.y} ${q.x - t.dy * 6},${q.y + t.dx * 6} ${q.x + t.dy * 6},${q.y - t.dx * 6}` };
+}
+
 /** A drawn line kept relative to its own box, so moving it only changes x and y. */
 export function strokeNode(points, color, size) {
   const xs = points.map((p) => p[0]), ys = points.map((p) => p[1]);
   const x = Math.min(...xs), y = Math.min(...ys);
   return { type: 'stroke', x, y, width: Math.max(1, Math.max(...xs) - x), height: Math.max(1, Math.max(...ys) - y), points: points.map(([px, py]) => [px - x, py - y]), color, size };
 }
+/** A free arrow from a to b: a two-point stroke with a head at b. */
+export function arrowNode(a, b, color) {
+  return { ...strokeNode([a, b], color, 3), head: true };
+}
 const pathOf = (pts) => pts.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`).join('');
 
 const TOOLS = [
   ['select', 'Select and move (V)', 'M7 2l12 11.2-5.8.5 3.3 7.3-2.2 1-3.2-7.4L7 19z'],
   ['text', 'Text block (T)', 'M5 4v3h5.5v12h3V7H19V4z'],
-  ['draw', 'Draw (D)', 'M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z'],
-  ['arrow', 'Arrow between two items (A)', 'M16.01 11H4v2h12.01v3L20 12l-3.99-4z'],
+  ['arrow', 'Arrow (A)', 'M9 5v2h6.59L4 18.59 5.41 20 17 8.41V15h2V5z'],
+  ['rect', 'Rectangle (R)', 'M18 4H6c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 14H6V6h12v12z'],
+  ['ellipse', 'Ellipse (O)', 'M12 2C6.47 2 2 6.47 2 12s4.47 10 10 10 10-4.47 10-10S17.53 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z'],
 ];
+const SHAPES = ['arrow', 'rect', 'ellipse'], KEYS = { v: 'select', t: 'text', a: 'arrow', r: 'rect', o: 'ellipse' };
 const ICO = (d) => `<svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="${d}"/></svg>`;
 const NOTE = 'M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z';
 const IMAGE = 'M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z';
@@ -59,7 +72,7 @@ const BIN = 'M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H
 /**
  * Draw the board into `el`. `ui` brings what lives in main.js: files() (id, path), openNote(id),
  * noteText(id) -> Promise<string>, markdown(text) -> safe HTML, loadImage(path) -> Promise<url>, pickNote() -> Promise<id>,
- * pickImage() -> Promise<path>, and `key` for remembering where the view was.
+ * pickImage() -> Promise<path>, saveImage(file) -> Promise<path>, ask(title, value) -> Promise<string|null>, and `key` for remembering where the view was.
  */
 export function mountBoard(el, ydoc, ui) {
   const nodes = ydoc.getMap('nodes'), edges = ydoc.getMap('edges');
@@ -77,7 +90,7 @@ export function mountBoard(el, ydoc, ui) {
       <span class="bd-gap"></span>
       <button class="icon" data-fit title="Show everything" aria-label="Show everything">${ICO(FIT)}</button>
       <span class="muted bd-zoom"></span>
-    </div><div class="bd-view"><div class="bd-world"><svg class="bd-ink" width="1" height="1"><g class="bd-strokes"></g><g class="bd-edges"></g><path class="bd-rubber" hidden/></svg><div class="bd-nodes"></div></div><div class="bd-marquee" hidden></div></div></div>`;
+    </div><div class="bd-view"><div class="bd-world"><svg class="bd-ink" width="1" height="1"><g class="bd-strokes"></g><g class="bd-edges"></g><g class="bd-rubber" hidden><path/><polygon/></g></svg><div class="bd-nodes"></div></div><div class="bd-marquee" hidden></div></div></div>`;
   const q = (s) => el.querySelector(s);
   const pane = q('.bd-view'), world = q('.bd-world');
 
@@ -92,7 +105,7 @@ export function mountBoard(el, ydoc, ui) {
   const all = () => [...nodes.entries()].map(([id, m]) => ({ id, ...m.toJSON() }));
   function nodeHtml(n) {
     const style = `left:${n.x}px;top:${n.y}px;width:${n.width}px;height:${n.height}px${n.color ? `;--bd:${esc(n.color)}` : ''}`;
-    const cls = `bd-node bd-${n.type}${sel.has(n.id) ? ' sel' : ''}${n.color ? ' colored' : ''}`;
+    const cls = `bd-node bd-${n.type}${n.shape ? ` bd-${n.shape === 'ellipse' ? 'ellipse' : 'rect'}` : ''}${sel.has(n.id) ? ' sel' : ''}${n.color ? ' colored' : ''}`;
     let body = '';
     if (n.type === 'text') body = `<div class="bd-text bd-md">${ui.markdown(n.text || '')}</div>`;
     else if (n.type === 'note') {
@@ -102,20 +115,27 @@ export function mountBoard(el, ydoc, ui) {
     const ports = Object.keys(SIDES).map((side) => `<i class="bd-port" data-side="${side}"></i>`).join('');
     return `<div class="${cls}" data-id="${esc(n.id)}" style="${style}"><div class="bd-body">${body}</div>${ports}${sel.has(n.id) && sel.size === 1 ? '<i class="bd-resize"></i>' : ''}</div>`;
   }
+  function strokeSvg(n) {
+    const pts = n.points || [], c = esc(n.color || 'var(--fg)');
+    let d = pathOf(pts), head = '';
+    if (n.head && pts.length > 1) {
+      const [a, b] = [pts[0], pts[pts.length - 1]], len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, ux = (b[0] - a[0]) / len, uy = (b[1] - a[1]) / len;
+      const parts = arrowParts({ x: a[0], y: a[1], dx: ux, dy: uy }, { x: b[0], y: b[1], dx: -ux, dy: -uy });
+      d = parts.d; head = `<polygon points="${parts.head}" style="fill:${c}"/>`;
+    }
+    return `<g class="bd-stroke${sel.has(n.id) ? ' sel' : ''}" data-id="${esc(n.id)}" transform="translate(${n.x} ${n.y})" style="stroke:${c};stroke-width:${n.size || 3}"><path class="bd-hit" d="${d}"/><path d="${d}"/>${head}</g>`;
+  }
   function draw() {
     // a redraw would replace the text box being typed in; its blur redraws
     if (editing) return;
     const list = all(), byId = new Map(list.map((n) => [n.id, n]));
     q('.bd-nodes').innerHTML = list.filter((n) => n.type !== 'stroke').map(nodeHtml).join('');
-    q('.bd-strokes').innerHTML = list.filter((n) => n.type === 'stroke').map((n) =>
-      `<path class="bd-stroke${sel.has(n.id) ? ' sel' : ''}" data-id="${esc(n.id)}" transform="translate(${n.x} ${n.y})" d="${pathOf(n.points || [])}" style="stroke:${esc(n.color || 'var(--fg)')};stroke-width:${n.size || 3}"/>`).join('');
+    q('.bd-strokes').innerHTML = list.filter((n) => n.type === 'stroke').map(strokeSvg).join('');
     q('.bd-edges').innerHTML = [...edges.entries()].map(([id, m]) => {
       const e = m.toJSON(), a = byId.get(e.from), b = byId.get(e.to);
       if (!a || !b) return '';
-      const p = sidePoint(a, e.fromSide || sideToward(a, b)), t = sidePoint(b, e.toSide || sideToward(b, a)), c = esc(e.color || 'var(--muted)');
-      // the curve stops at the base of the head, which is drawn here rather than as an SVG marker WebKit cannot colour
-      const q = { ...t, x: t.x + t.dx * 11, y: t.y + t.dy * 11 }, { d, mid } = curve(p, q);
-      const head = `${t.x},${t.y} ${q.x - t.dy * 6},${q.y + t.dx * 6} ${q.x + t.dy * 6},${q.y - t.dx * 6}`;
+      const c = esc(e.color || 'var(--muted)');
+      const { d, mid, head } = arrowParts(sidePoint(a, e.fromSide || sideToward(a, b)), sidePoint(b, e.toSide || sideToward(b, a)));
       return `<g class="bd-edge${sel.has(id) ? ' sel' : ''}" data-edge="${esc(id)}"><path class="bd-hit" d="${d}"/><path class="bd-line" d="${d}" style="stroke:${c}"/><polygon points="${head}" style="fill:${c}"/>${e.label ? `<text x="${mid.x}" y="${mid.y - 6}">${esc(e.label)}</text>` : ''}</g>`;
     }).join('');
     for (const img of el.querySelectorAll('img[data-path]')) ui.loadImage(img.dataset.path).then((u) => { if (u) img.src = u; });
@@ -172,18 +192,19 @@ export function mountBoard(el, ydoc, ui) {
     // a dot on a box's side: drag from it to another box to join them
     const port = e.target.closest('.bd-port');
     if (port && id) { gesture = { kind: 'link', from: id, side: port.dataset.side }; pane.classList.add('linking'); return; }
-    if (tool === 'draw' && !id) { gesture = { kind: 'draw', points: [[p.x, p.y]] }; return; }
-    if (tool === 'arrow') { if (id) gesture = { kind: 'arrow', from: id, p }; return; }
-    if (tool === 'text' && !id) {
-      const nid = add({ type: 'text', text: '', x: snap(p.x), y: snap(p.y), width: 240, height: 80, ...(color && { color }) });
-      setTool('select'); select([nid]); draw(); editText(nid); return;
+    // the shape tools stay on and draw over anything, so an arrow can start on a card
+    if (SHAPES.includes(tool)) { gesture = { kind: tool, from: p }; return; }
+    // the text tool stays on: a click on the board starts a block, a click on a block edits it
+    if (tool === 'text' && (!id || nodes.get(id)?.get('type') === 'text')) {
+      const nid = id || add({ type: 'text', text: '', x: snap(p.x), y: snap(p.y), width: 240, height: 80, ...(color && { color }) });
+      select([nid]); draw(); editText(nid); return;
     }
     if (edgeId) { select([edgeId], e.shiftKey); return; }
     if (id) {
       if (e.shiftKey) { sel.has(id) ? sel.delete(id) : sel.add(id); schedule(); return; }
       if (!sel.has(id)) select([id]);
       const resize = e.target.classList.contains('bd-resize');
-      const start = new Map([...sel].filter((i) => nodes.has(i)).map((i) => [i, { x: nodes.get(i).get('x'), y: nodes.get(i).get('y'), w: nodes.get(i).get('width'), h: nodes.get(i).get('height') }]));
+      const start = new Map([...sel].filter((i) => nodes.has(i)).map((i) => [i, { x: nodes.get(i).get('x'), y: nodes.get(i).get('y'), w: nodes.get(i).get('width'), h: nodes.get(i).get('height'), min: nodes.get(i).get('type') === 'shape' ? GRID : 0 }]));
       gesture = { kind: resize ? 'resize' : 'move', id, start, from: p, moved: false };
       return;
     }
@@ -214,18 +235,32 @@ export function mountBoard(el, ydoc, ui) {
     } else if (g.kind === 'pan') {
       view = { ...g.view, x: g.view.x + e.clientX - g.x, y: g.view.y + e.clientY - g.y };
       applyView();
-    } else if (g.kind === 'draw') {
-      const last = g.points[g.points.length - 1];
-      if (Math.hypot(p.x - last[0], p.y - last[1]) * view.z < 2) return;
-      g.points.push([p.x, p.y]);
-      q('.bd-rubber').hidden = true;
+    } else if (g.kind === 'arrow') {
+      g.to = p;
+      const len = Math.hypot(p.x - g.from.x, p.y - g.from.y) || 1, ux = (p.x - g.from.x) / len, uy = (p.y - g.from.y) / len;
+      const { d, head } = arrowParts({ ...g.from, dx: ux, dy: uy }, { ...p, dx: -ux, dy: -uy }), l = q('.bd-rubber');
+      l.hidden = false; l.querySelector('path').setAttribute('d', d); l.querySelector('polygon').setAttribute('points', head);
+      l.style.color = color || 'var(--fg)';
+    } else if (g.kind === 'rect' || g.kind === 'ellipse') {
+      g.box = shapeBox(g.from, p);
       let live = q('.bd-live');
-      if (!live) { live = document.createElementNS('http://www.w3.org/2000/svg', 'path'); live.classList.add('bd-stroke', 'bd-live'); q('.bd-strokes').append(live); }
-      live.setAttribute('d', pathOf(g.points)); live.style.stroke = color || 'var(--fg)'; live.style.strokeWidth = 3;
-    } else if (g.kind === 'arrow' || g.kind === 'link') {
-      const l = q('.bd-rubber'), n = nodes.get(g.from)?.toJSON();
-      l.hidden = false;
-      l.setAttribute('d', g.kind === 'link' && n ? curve(sidePoint(n, g.side), { ...p, dx: 0, dy: 0 }).d : `M${g.p.x} ${g.p.y}L${p.x} ${p.y}`);
+      if (!live) { live = document.createElement('div'); live.className = `bd-node bd-shape bd-${g.kind} bd-live`; q('.bd-nodes').append(live); }
+      Object.assign(live.style, { left: g.box.x + 'px', top: g.box.y + 'px', width: g.box.width + 'px', height: g.box.height + 'px' });
+      if (color) live.style.setProperty('--bd', color);
+    } else if (g.kind === 'link') {
+      const n = nodes.get(g.from)?.toJSON();
+      if (!n) return;
+      // over another box the arrow already joins the side it would take; elsewhere its tip is the pointer
+      const over = document.elementsFromPoint(e.clientX, e.clientY).map((x) => x.closest?.('.bd-node, .bd-stroke')).find(Boolean)?.dataset.id;
+      const target = over && over !== g.from && nodes.get(over)?.toJSON(), from = sidePoint(n, g.side);
+      let t = target && sidePoint(target, nearestSide(target, p.x, p.y));
+      if (!t) {
+        const bx = from.x + from.dx * 40, by = from.y + from.dy * 40, len = Math.hypot(p.x - bx, p.y - by) || 1;
+        t = { x: p.x, y: p.y, dx: (bx - p.x) / len, dy: (by - p.y) / len };
+      }
+      const { d, head } = arrowParts(from, t), l = q('.bd-rubber');
+      l.hidden = false; l.querySelector('path').setAttribute('d', d); l.querySelector('polygon').setAttribute('points', head);
+      l.style.color = color || 'var(--accent)';
     } else if (g.kind === 'move' || g.kind === 'resize') {
       const dx = p.x - g.from.x, dy = p.y - g.from.y;
       if (!g.moved && Math.hypot(dx, dy) * view.z < 3) return;
@@ -233,8 +268,8 @@ export function mountBoard(el, ydoc, ui) {
       for (const [id, s] of g.start) {
         const box = el.querySelector(`[data-id="${CSS.escape(id)}"]`);
         if (!box) continue;
-        if (g.kind === 'resize') { g.size = { width: Math.max(80, snap(s.w + dx)), height: Math.max(40, snap(s.h + dy)) }; box.style.width = g.size.width + 'px'; box.style.height = g.size.height + 'px'; }
-        else if (box.tagName === 'path') box.setAttribute('transform', `translate(${s.x + dx} ${s.y + dy})`);
+        if (g.kind === 'resize') { g.size = { width: Math.max(s.min || 80, snap(s.w + dx)), height: Math.max(s.min || 40, snap(s.h + dy)) }; box.style.width = g.size.width + 'px'; box.style.height = g.size.height + 'px'; }
+        else if (box instanceof SVGElement) box.setAttribute('transform', `translate(${s.x + dx} ${s.y + dy})`);
         else { box.style.left = snap(s.x + dx) + 'px'; box.style.top = snap(s.y + dy) + 'px'; }
       }
       g.dx = dx; g.dy = dy;
@@ -251,16 +286,19 @@ export function mountBoard(el, ydoc, ui) {
     if (pointers.size) { if (g?.kind === 'pinch') gesture = null; return; }
     gesture = null;
     if (!g) return;
-    if (g.kind === 'draw') {
+    if (g.kind === 'arrow') {
+      q('.bd-rubber').hidden = true;
+      if (g.to && Math.hypot(g.to.x - g.from.x, g.to.y - g.from.y) * view.z > 8) select([add(arrowNode([g.from.x, g.from.y], [g.to.x, g.to.y], color))]);
+    } else if (g.kind === 'rect' || g.kind === 'ellipse') {
       q('.bd-live')?.remove();
-      if (g.points.length > 1) add(strokeNode(g.points, color, 3));
-    } else if (g.kind === 'arrow' || g.kind === 'link') {
+      if (g.box) select([add({ type: 'shape', shape: g.kind, ...g.box, ...(color && { color }) })]);
+    } else if (g.kind === 'link') {
       q('.bd-rubber').hidden = true; pane.classList.remove('linking');
       const under = document.elementsFromPoint(e.clientX, e.clientY);
       const to = under.map((x) => x.closest?.('.bd-node, .bd-stroke')).find(Boolean)?.dataset.id, target = to && nodes.get(to)?.toJSON();
       if (target && to !== g.from) {
         // the dot it was dropped on, else the side nearest to where it was let go
-        const p = toWorld(e.clientX, e.clientY), sides = g.kind === 'link' ? { fromSide: g.side, toSide: under.find((x) => x.classList?.contains('bd-port'))?.dataset.side || nearestSide(target, p.x, p.y) } : {};
+        const p = toWorld(e.clientX, e.clientY), sides = { fromSide: g.side, toSide: under.find((x) => x.classList?.contains('bd-port'))?.dataset.side || nearestSide(target, p.x, p.y) };
         edges.set(newId(), new Y.Map(Object.entries({ from: g.from, to, ...sides, ...(color && { color }) })));
       }
     } else if (g.kind === 'move' && g.moved) {
@@ -280,10 +318,27 @@ export function mountBoard(el, ydoc, ui) {
   pane.addEventListener('dblclick', (e) => {
     const id = e.target.closest('.bd-node')?.dataset.id, n = id && nodes.get(id);
     const edgeId = e.target.closest('[data-edge]')?.dataset.edge;
-    if (edgeId) { const m = edges.get(edgeId); const label = prompt('Arrow label', m?.get('label') || ''); if (m && label !== null) label.trim() ? m.set('label', label.trim()) : m.delete('label'); return; }
-    if (!n) { const p = toWorld(e.clientX, e.clientY); const nid = add({ type: 'text', text: '', x: snap(p.x), y: snap(p.y), width: 240, height: 80 }); select([nid]); draw(); editText(nid); return; }
+    if (edgeId) {
+      const m = edges.get(edgeId);
+      if (m) ui.ask('Arrow label', m.get('label') || '').then((label) => { if (label === null) return; label ? m.set('label', label) : m.delete('label'); });
+      return;
+    }
+    if (!n) return;
     if (n.get('type') === 'text') editText(id);
     else if (n.get('type') === 'note') ui.openNote(n.get('noteId'));
+  });
+  // the board has its own right click: none, rather than the web view's menu
+  pane.addEventListener('contextmenu', (e) => e.preventDefault());
+  // a note dragged from the sidebar becomes a card, image files dropped from outside become images
+  pane.addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+  pane.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    const p = toWorld(e.clientX, e.clientY);
+    const imgs = [...(e.dataTransfer.files || [])].filter((f) => f.type.startsWith('image/'));
+    for (const [i, f] of imgs.entries()) { const path = await ui.saveImage(f); if (path) await addImage(path, p.x + i * GRID, p.y + i * GRID); }
+    if (imgs.length) return;
+    const path = e.dataTransfer.getData('text/plain'), f = path && ui.files().find((x) => x.path === path && !x.path.endsWith('.canvas'));
+    if (f) select([add({ type: 'note', noteId: f.id, x: snap(p.x - 150), y: snap(p.y - 30), width: 300, height: 200 })]);
   });
   // a wheel pans, ctrl+wheel (and a touchpad pinch) zooms at the pointer
   pane.addEventListener('wheel', (e) => {
@@ -308,13 +363,16 @@ export function mountBoard(el, ydoc, ui) {
     const c = center();
     select([add({ type: 'note', noteId, x: snap(c.x - 150), y: snap(c.y - 100), width: 300, height: 200 })]);
   };
-  q('[data-add="image"]').onclick = async () => {
-    const path = await ui.pickImage();
-    if (!path) return;
+  // an image node takes the picture's proportions, 320 wide, centred on (cx, cy)
+  async function addImage(path, cx, cy) {
     const url = await ui.loadImage(path), img = new Image();
     await new Promise((r) => { img.onload = img.onerror = r; img.src = url || ''; });
-    const w = 320, h = img.naturalWidth ? Math.round((w * img.naturalHeight) / img.naturalWidth) : 240, c = center();
-    select([add({ type: 'file', file: path, x: snap(c.x - w / 2), y: snap(c.y - h / 2), width: w, height: h })]);
+    const w = 320, h = img.naturalWidth ? Math.round((w * img.naturalHeight) / img.naturalWidth) : 240;
+    select([add({ type: 'file', file: path, x: snap(cx - w / 2), y: snap(cy - h / 2), width: w, height: h })]);
+  }
+  q('[data-add="image"]').onclick = async () => {
+    const path = await ui.pickImage();
+    if (path) { const c = center(); addImage(path, c.x, c.y); }
   };
   q('[data-fit]').onclick = () => {
     const list = all();
@@ -325,6 +383,11 @@ export function mountBoard(el, ydoc, ui) {
     view = { z, x: (r.width - (x1 - x0) * z) / 2 - x0 * z, y: (r.height - (y1 - y0) * z) / 2 - y0 * z };
     applyView();
   };
+  // a rectangle or ellipse snaps to the grid like the other boxes, one square at the least
+  const shapeBox = (a, b) => {
+    const x = snap(Math.min(a.x, b.x)), y = snap(Math.min(a.y, b.y));
+    return { x, y, width: Math.max(GRID, snap(Math.max(a.x, b.x)) - x), height: Math.max(GRID, snap(Math.max(a.y, b.y)) - y) };
+  };
   const onKey = (k) => {
     if (editing || ['INPUT', 'TEXTAREA', 'SELECT'].includes(k.target.tagName) || !document.getElementById('modal').hidden) return;
     const mod = k.ctrlKey || k.metaKey;
@@ -332,7 +395,7 @@ export function mountBoard(el, ydoc, ui) {
     else if (mod && (k.key === 'y' || (k.key.toLowerCase() === 'z' && k.shiftKey))) { k.preventDefault(); undo.redo(); }
     else if (mod && k.key === 'a') { k.preventDefault(); select([...nodes.keys()]); }
     else if (k.key === 'Delete' || k.key === 'Backspace') { k.preventDefault(); remove(); }
-    else if (!mod && { v: 1, t: 1, d: 1, a: 1 }[k.key]) setTool({ v: 'select', t: 'text', d: 'draw', a: 'arrow' }[k.key]);
+    else if (!mod && KEYS[k.key]) setTool(KEYS[k.key]);
     else if (k.key === 'Escape') { sel.clear(); setTool('select'); schedule(); }
   };
   document.addEventListener('keydown', onKey);
