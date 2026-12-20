@@ -32,7 +32,7 @@ export function liveRanges(state, active, from = 0, to = state.doc.length) {
       if (name === 'FencedCode' || name === 'CodeBlock') {
         // a code block gets the rendered view's background; its ``` lines hide unless being edited
         for (let p = n.from; p <= n.to;) { const l = doc.lineAt(p); out.push({ from: l.from, to: l.from, kind: 'line', cls: 'cm-lp-codeblock' }); p = l.to + 1; }
-        if (name === 'FencedCode') for (const m of n.node.getChildren('CodeMark')) { const l = doc.lineAt(m.from); if (idle(m.from)) out.push({ from: l.from, to: l.to, kind: 'hide' }); }
+        if (name === 'FencedCode') for (const m of n.node.getChildren('CodeMark')) { const l = doc.lineAt(m.from); if (idle(m.from)) out.push({ from: l.from, to: l.to, kind: 'hide' }, { from: l.from, to: l.from, kind: 'line', cls: 'cm-lp-fence' }); }
         return false;
       }
       if (!idle(n.from)) return;

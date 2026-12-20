@@ -27,7 +27,7 @@ const ALLOWED_TAGS = new Set([
   'var', 'wbr',
 ]);
 
-const ALLOWED_CLASSES = new Set(['wikilink', 'cm-tag', 'cm-task-box']);
+const ALLOWED_CLASSES = new Set(['wikilink', 'cm-tag', 'cm-task-box', 'blank']);
 
 const ALLOWED_ATTRS = {
   a: new Set(['href', 'title', 'data-wiki', 'data-tag']),

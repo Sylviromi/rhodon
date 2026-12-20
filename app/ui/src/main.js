@@ -180,6 +180,7 @@ const spellCompartment = new Compartment();
 const liveCompartment = new Compartment();
 
 // ---------- modal helpers ----------
+let closeModal = () => {};
 function modal(html, onMount) {
   drawer(false);
   $('modal-card').innerHTML = html;
@@ -191,6 +192,7 @@ function modal(html, onMount) {
   };
   $('modal').onmousedown = (e) => { if (e.button === 0 && e.target === $('modal')) close(); };
   $('modal').oncontextmenu = (e) => e.preventDefault();
+  closeModal = close;
   onMount?.(close);
   return close;
 }
@@ -520,7 +522,10 @@ const [tagPlugin, tagClick] = tagExtensions(searchTag);
 marked.use({
   // a newline in the editor is a line break in the preview, as in Obsidian
   breaks: true,
-  renderer: { html: ({ text }) => esc(text), checkbox: ({ checked }) => `<input type="checkbox" class="cm-task-box"${checked ? ' checked' : ''}>` },
+  // blank source lines become blank lines in the preview, so blocks sit where they do in the editor;
+  // a gap holds the newlines between two blocks, less the one that ends the first block's last line
+  hooks: { processAllTokens: (tokens) => { tokens.forEach((t, i) => { if (t.type === 'space') t.blank = (t.raw.match(/\n/g) || []).length - (i && !tokens[i - 1].raw.endsWith('\n') ? 1 : 0); }); return tokens; } },
+  renderer: { space: ({ blank }) => '<div class="blank"></div>'.repeat(Math.max(0, blank || 0)), html: ({ text }) => esc(text), checkbox: ({ checked }) => `<input type="checkbox" class="cm-task-box"${checked ? ' checked' : ''}>` },
   extensions: [
     {
       name: 'wikilink', level: 'inline',
@@ -832,6 +837,8 @@ async function openCalendar(date) {
 }
 function closeCalendar(msg) {
   if (!cal) return;
+  // an event being edited belongs to the calendar (on the phone the drawer opens over it)
+  if (!$('modal').hidden) closeModal();
   cal.view?.destroy(); cal = null;
   $('editor').innerHTML = emptyState(msg);
   $('title').textContent = 'No note open'; document.body.classList.remove('cal-open');

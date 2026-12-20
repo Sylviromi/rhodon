@@ -1,6 +1,7 @@
 // Public holiday rules per region, so a check works offline for any year.
 // A rule is a fixed date { month, day }, the nth weekday of a month { month, weekday, n }
-// (weekday 0 is Sunday, a negative n counts from the end), or { easter } days from Easter Sunday.
+// (weekday 0 is Sunday, a negative n counts from the end), { easter } days from Easter Sunday, or a
+// { hijri: [month, day] } of the Islamic (Umm al-Qura) calendar, which can fall twice in one year.
 // shortcut: no "observed" weekday shifts for holidays falling on a weekend; add a rule kind if asked.
 export const REGIONS = {
   US: { name: 'United States', rules: [
@@ -62,6 +63,17 @@ export const REGIONS = {
     { name: 'Eerste Kerstdag', month: 12, day: 25 },
     { name: 'Tweede Kerstdag', month: 12, day: 26 },
   ] },
+  TR: { name: 'Türkiye', rules: [
+    { name: 'Yılbaşı', month: 1, day: 1 },
+    { name: 'Ulusal Egemenlik ve Çocuk Bayramı', month: 4, day: 23 },
+    { name: 'Emek ve Dayanışma Günü', month: 5, day: 1 },
+    { name: "Atatürk'ü Anma, Gençlik ve Spor Bayramı", month: 5, day: 19 },
+    { name: 'Demokrasi ve Milli Birlik Günü', month: 7, day: 15 },
+    { name: 'Zafer Bayramı', month: 8, day: 30 },
+    { name: 'Cumhuriyet Bayramı', month: 10, day: 29 },
+    ...[1, 2, 3].map((d) => ({ name: `Ramazan Bayramı ${d}. gün`, hijri: [10, d] })),
+    ...[1, 2, 3, 4].map((d) => ({ name: `Kurban Bayramı ${d}. gün`, hijri: [12, 9 + d] })),
+  ] },
 };
 
 // dates are "YYYY-MM-DD" strings, handled as UTC so time zones never shift a day
@@ -76,6 +88,25 @@ export function easter(y) {
   const i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
   const month = Math.floor((h + l - 7 * m + 114) / 31), day = ((h + l - 7 * m + 114) % 31) + 1;
   return fmt(new Date(Date.UTC(y, month - 1, day)));
+}
+
+// "month-day" of the Islamic calendar -> the dates in year y that fall on it
+const hijriCache = new Map();
+function hijriDays(y) {
+  if (!hijriCache.has(y)) {
+    const f = new Intl.DateTimeFormat('en-u-ca-islamic-umalqura', { timeZone: 'UTC', month: 'numeric', day: 'numeric' }), days = new Map();
+    for (let d = new Date(Date.UTC(y, 0, 1)); d.getUTCFullYear() === y; d.setUTCDate(d.getUTCDate() + 1)) {
+      const p = Object.fromEntries(f.formatToParts(d).map((x) => [x.type, x.value])), k = `${+p.month}-${+p.day}`;
+      days.set(k, [...(days.get(k) || []), fmt(d)]);
+    }
+    hijriCache.set(y, days);
+  }
+  return hijriCache.get(y);
+}
+
+function ruleDates(r, y) {
+  if (r.hijri) return hijriDays(y).get(r.hijri.join('-')) || [];
+  return [ruleDate(r, y)];
 }
 
 function ruleDate(r, y) {
@@ -93,7 +124,7 @@ const cache = new Map();
 // date string -> holiday name, for one region and year
 export function holidays(region, y) {
   const key = region + y;
-  if (!cache.has(key)) cache.set(key, new Map((REGIONS[region]?.rules || []).map((r) => [ruleDate(r, y), r.name])));
+  if (!cache.has(key)) cache.set(key, new Map((REGIONS[region]?.rules || []).flatMap((r) => ruleDates(r, y).map((d) => [d, r.name]))));
   return cache.get(key);
 }
 export const holidayName = (region, date) => holidays(region, +date.slice(0, 4)).get(date);

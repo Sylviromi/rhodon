@@ -15,6 +15,10 @@ assert.equal(holidayName('DE', '2026-05-14'), 'Christi Himmelfahrt', 'Easter off
 assert.equal(holidayName('GB', '2026-08-31'), 'Summer bank holiday');
 assert.equal(holidayName('US', '2026-12-24'), undefined);
 assert.equal(holidayName('', '2026-12-25'), undefined, 'no region, no holidays');
+assert.equal(holidayName('TR', '2025-03-30'), 'Ramazan Bayramı 1. gün', 'Islamic-calendar holidays land on the official Turkish dates');
+assert.equal(holidayName('TR', '2026-05-30'), 'Kurban Bayramı 4. gün');
+assert.equal(holidayName('TR', '2033-12-23'), 'Ramazan Bayramı 1. gün', 'a lunar holiday can come twice in one year');
+assert.equal(holidayName('TR', '2033-01-03'), 'Ramazan Bayramı 1. gün');
 
 // grammar: every rule parses
 const ok = (src) => { const r = parseScript(src); assert.ok(!r.errors, `${src}: ${JSON.stringify(r.errors)}`); return r.statements; };
