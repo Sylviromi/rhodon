@@ -381,8 +381,8 @@ function ctxMenu(e, target) {
   const dir = target.dir ?? '';
   const items = [];
   if (target.dir !== undefined || !(target.file || target.items)) items.push(['New note here', () => newFile(dir)], ['New whiteboard here', () => newFile(dir, '.canvas')], ['New folder here', () => newFolder(dir)]);
-  if (target.dir !== undefined) items.push(['Rename / move', () => renameDir(dir)], ['Delete folder', () => deleteDir(dir)]);
-  if (target.file) items.push(['Rename / move', () => renameFile(target.file)], ['Version history', () => showHistory(target.file)], ['Delete', () => deleteFile(target.file)]);
+  if (target.dir !== undefined) items.push(['Rename', () => renameDir(dir)], ['Delete folder', () => deleteDir(dir)]);
+  if (target.file) items.push(['Rename', () => renameFile(target.file)], ['Version history', () => showHistory(target.file)], ['Delete', () => deleteFile(target.file)]);
   if (target.items) items.push(...target.items);
   const m = $('ctx'); m.innerHTML = '';
   for (const [label, fn] of items) {
@@ -441,18 +441,25 @@ async function newFolder(parent) {
   if (parent) { openFolders.add(parent + '/'); saveOpen(); }
   await call('create_dir', { path: joinPath(parent, n.replace(/^\/+|\/+$/g, '')) });
 }
+// renaming keeps the item in its folder; the box holds just the name (no .md or .canvas)
+const dirOf = (p) => p.slice(0, p.lastIndexOf('/') + 1);
+async function askName(title, path) {
+  const old = path.slice(dirOf(path).length);
+  const name = await askText(title, old, [0, old.length]);
+  if (!name?.trim() || !name.includes('/')) return name?.trim() && dirOf(path) + name.trim();
+  toast('A name cannot contain "/"', { error: true });
+}
 async function renameFile(f) {
-  // the box shows the path without .md (or .canvas) and selects just the name, so typing replaces it and keeps the folder
   const ext = isBoard(f.path) ? '.canvas' : '.md';
   const shown = f.path.slice(0, -ext.length);
-  const p = await askText('Rename / move', shown, [shown.lastIndexOf('/') + 1, shown.length]);
+  const p = await askName('Rename', shown);
   if (!p || p === shown) return;
   await call('rename_file', { id: f.id, path: p.endsWith(ext) ? p : p + ext });
 }
 async function renameDir(d) {
-  const p = await askText('Rename / move folder', d);
+  const p = await askName('Rename folder', d);
   if (!p || p === d) return;
-  await call('rename_dir', { from: d, to: p.replace(/\/+$/, '') });
+  await call('rename_dir', { from: d, to: p });
 }
 // deleted notes go to the local trash; the toast offers to restore exactly the ones this delete trashed
 async function deleteWithUndo(cmd, args, label) {
@@ -1310,52 +1317,60 @@ function install(release) {
     job.ok = true;
     $('btn-update').title = `${release.tag} is installed, restart to use it`;
     $('btn-update').querySelector('span').textContent = 'Restart';
+    $('btn-update').querySelector('svg').innerHTML = '<path fill="currentColor" d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/>';
   }, (e) => { if (installing === job) installing = null; throw e; });
   installing = job;
   return job.done;
 }
-// release notes: "- item" lines as bullets, "## heading" lines as small captions
+// release notes: "- item" lines as bullets ("Fixed: x" gets a small label), "## heading" lines as captions
 const notesHtml = (text) => {
   const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
   if (!lines.length) return '<p class="muted">A new version of Rhodon is ready.</p>';
-  return lines.map((l) => /^[-*] /.test(l) ? `<li>${esc(l.slice(2))}</li>` : l.startsWith('#') ? `<div class="u-cap">${esc(l.replace(/^#+\s*/, ''))}</div>` : `<p>${esc(l)}</p>`).join('').replace(/(<li>.*?<\/li>)+/g, '<ul>$&</ul>');
+  const item = (t) => { const m = /^(Fixed|Phone|Whiteboards|Calendar|Reminders):\s*/.exec(t); return `<li>${m ? `<span class="u-tag">${esc(m[1])}</span>` : ''}${esc(m ? t.slice(m[0].length) : t)}</li>`; };
+  return lines.map((l) => /^[-*] /.test(l) ? item(l.slice(2)) : l.startsWith('#') ? `<div class="u-cap">${esc(l.replace(/^#+\s*/, ''))}</div>` : `<p>${esc(l)}</p>`).join('').replace(/(<li>.*?<\/li>)+/g, '<ul>$&</ul>');
 };
+const U_ARROW = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M12 4l-1.41 1.41L16.17 11H4v2h12.17l-5.58 5.59L12 20l8-8z"/></svg>';
+const U_OK = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-2 15-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg>';
+const U_ERR = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/></svg>';
 function showUpdate() {
   const r = update?.release;
   if (!r) return;
-  modal(`<div class="u-card"><h3 id="u-title">Update available</h3><div class="muted u-sub">Rhodon v${esc(update.current)} to ${esc(r.tag)}</div><div id="u-body"></div><div class="row u-actions" id="u-actions"></div></div>`, (close) => {
+  const logo = document.querySelector('#titlebar .brand svg')?.outerHTML || '';
+  modal(`<div class="u-card">
+    <div class="u-head"><div class="u-logo">${logo}</div><div class="u-titles"><h3 id="u-title">Rhodon ${esc(r.tag.replace(/^v/, ''))}</h3><div class="u-ver"><span>${esc(update.current)}</span>${U_ARROW}<span>${esc(r.tag.replace(/^v/, ''))}</span></div></div><button id="u-x" class="icon" title="Close" aria-label="Close">${XICON}</button></div>
+    <div class="set-sec">What's new</div>
+    <div class="set-group u-notes">${notesHtml(r.notes)}</div>
+    <div id="u-status" class="u-status" hidden></div>
+    <div class="row u-actions" id="u-actions"></div></div>`, (close) => {
+    $('u-x').onclick = close;
+    const status = (html, kind = '') => { const el = $('u-status'); el.hidden = !html; el.className = `u-status ${kind}`; el.innerHTML = html; };
+    const actions = (html) => { $('u-actions').innerHTML = html; $('u-later')?.addEventListener('click', close); };
     const offered = (err) => {
-      $('u-title').textContent = 'Update available';
-      $('u-body').innerHTML = `<div class="u-notes">${notesHtml(r.notes)}</div>${err ? `<p class="u-err">Update failed: ${esc(err)}. Try again?</p>` : ''}`;
-      $('u-actions').innerHTML = '<button id="u-later">Later</button><button id="u-go" class="primary">Update</button>';
-      $('u-later').onclick = close;
+      status(err ? `${U_ERR}<span><b>The update failed</b><small>${esc(err)}</small></span>` : '', 'bad');
+      actions(`<button id="u-later">Later</button><button id="u-go" class="primary">${err ? 'Try again' : 'Update'}</button>`);
       $('u-go').onclick = go;
     };
     const go = async () => {
-      $('u-title').textContent = `Updating to ${r.tag}`;
-      $('u-body').innerHTML = '<div class="u-bar"><div id="u-fill"></div></div><div class="muted u-size" id="u-size"></div>';
-      $('u-actions').innerHTML = '';
       const mb = (b) => (b / 1048576).toFixed(1);
       const total = Math.max(r.size, 1);
+      status(`<div class="u-prog"><div class="u-prog-row"><b>Downloading</b><span id="u-size">0.0 of ${mb(total)} MB</span></div><div class="u-bar"><div id="u-fill"></div></div></div>`);
+      actions('<button id="u-later">Hide</button>');
       const off = await T.event.listen('update-progress', (ev) => {
         if (!$('u-fill')) return;
         const have = Math.min(ev.payload, total);
         $('u-fill').style.width = `${(100 * have) / total}%`;
-        $('u-size').textContent = `${mb(have)} / ${mb(total)} MB, ${Math.round((100 * have) / total)}%`;
+        $('u-size').textContent = `${mb(have)} of ${mb(total)} MB`;
       });
-      // the failure shows in this popup, not in a toast
       let err = null;
       try { await (installing?.tag === r.tag ? installing.done : install(r)); } catch (e) { err = String(e); }
       off();
       // the popup may have been closed while the download ran
-      if (!$('u-title')) return;
+      if (!$('u-status')) return;
       if (err) offered(err); else installed();
     };
     const installed = () => {
-      $('u-title').textContent = `${r.tag} is installed`;
-      $('u-body').innerHTML = `<div class="u-notes">${notesHtml(r.notes)}</div><p class="muted">Restart Rhodon to switch to it.</p>`;
-      $('u-actions').innerHTML = '<button id="u-later">Later</button><button id="u-restart" class="primary">Restart now</button>';
-      $('u-later').onclick = close;
+      status(`${U_OK}<span><b>Installed</b><small>It starts the next time Rhodon opens.</small></span>`, 'good');
+      actions('<button id="u-later">Later</button><button id="u-restart" class="primary">Restart now</button>');
       $('u-restart').onclick = async () => {
         try { await cur?.save?.(); } catch {}
         await drainWrites();
