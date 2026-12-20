@@ -120,13 +120,7 @@ export function mountBoard(el, ydoc, ui) {
     const list = all(), byId = new Map(list.map((n) => [n.id, n]));
     q('.bd-nodes').innerHTML = list.filter((n) => n.type !== 'arrow').map(nodeHtml).join('');
     q('.bd-arrows').innerHTML = list.filter((n) => n.type === 'arrow').map(arrowSvg).join('');
-    q('.bd-edges').innerHTML = [...edges.entries()].map(([id, m]) => {
-      const e = m.toJSON(), a = byId.get(e.from), b = byId.get(e.to);
-      if (!a || !b) return '';
-      const c = esc(e.color || 'var(--muted)');
-      const { d, mid, head } = arrowParts(sidePoint(a, e.fromSide || sideToward(a, b)), sidePoint(b, e.toSide || sideToward(b, a)));
-      return `<g class="bd-edge${sel.has(id) ? ' sel' : ''}" data-edge="${esc(id)}"><path class="bd-hit" d="${d}"/><path class="bd-line" d="${d}" style="stroke:${c}"/><polygon points="${head}" style="fill:${c}"/>${e.label ? `<text x="${mid.x}" y="${mid.y - 6}">${esc(e.label)}</text>` : ''}</g>`;
-    }).join('');
+    drawEdges(byId);
     for (const img of el.querySelectorAll('img[data-path]')) ui.loadImage(img.dataset.path).then((u) => { if (u) img.src = u; });
     // a card shows the start of its note, read once per board
     for (const b of el.querySelectorAll('[data-note]')) {
@@ -134,6 +128,16 @@ export function mountBoard(el, ydoc, ui) {
       if (!snippets.has(id)) { snippets.set(id, ''); ui.noteText(id).then((t) => { snippets.set(id, t.slice(0, 3000)); schedule(); }).catch(() => {}); }
     }
     q('.bd-del').disabled = !sel.size;
+  }
+  // the arrows between boxes; also redrawn alone while boxes are dragged, from their live positions
+  function drawEdges(byId) {
+    q('.bd-edges').innerHTML = [...edges.entries()].map(([id, m]) => {
+      const e = m.toJSON(), a = byId.get(e.from), b = byId.get(e.to);
+      if (!a || !b) return '';
+      const c = esc(e.color || 'var(--muted)');
+      const { d, mid, head } = arrowParts(sidePoint(a, e.fromSide || sideToward(a, b)), sidePoint(b, e.toSide || sideToward(b, a)));
+      return `<g class="bd-edge${sel.has(id) ? ' sel' : ''}" data-edge="${esc(id)}"><path class="bd-hit" d="${d}"/><path class="bd-line" d="${d}" style="stroke:${c}"/><polygon points="${head}" style="fill:${c}"/>${e.label ? `<text x="${mid.x}" y="${mid.y - 6}">${esc(e.label)}</text>` : ''}</g>`;
+    }).join('');
   }
   const schedule = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(draw); };
 
@@ -228,7 +232,7 @@ export function mountBoard(el, ydoc, ui) {
       g.to = p;
       const len = Math.hypot(p.x - g.from.x, p.y - g.from.y) || 1, ux = (p.x - g.from.x) / len, uy = (p.y - g.from.y) / len;
       const { d, head } = arrowParts({ ...g.from, dx: ux, dy: uy }, { ...p, dx: -ux, dy: -uy }), l = q('.bd-rubber');
-      l.hidden = false; l.querySelector('path').setAttribute('d', d); l.querySelector('polygon').setAttribute('points', head);
+      l.removeAttribute('hidden'); l.querySelector('path').setAttribute('d', d); l.querySelector('polygon').setAttribute('points', head);
       l.style.color = color || 'var(--fg)';
     } else if (g.kind === 'rect' || g.kind === 'ellipse') {
       g.box = shapeBox(g.from, p);
@@ -248,7 +252,7 @@ export function mountBoard(el, ydoc, ui) {
         t = { x: p.x, y: p.y, dx: (bx - p.x) / len, dy: (by - p.y) / len };
       }
       const { d, head } = arrowParts(from, t), l = q('.bd-rubber');
-      l.hidden = false; l.querySelector('path').setAttribute('d', d); l.querySelector('polygon').setAttribute('points', head);
+      l.removeAttribute('hidden'); l.querySelector('path').setAttribute('d', d); l.querySelector('polygon').setAttribute('points', head);
       l.style.color = color || 'var(--accent)';
     } else if (g.kind === 'move' || g.kind === 'resize') {
       const dx = p.x - g.from.x, dy = p.y - g.from.y;
@@ -262,6 +266,15 @@ export function mountBoard(el, ydoc, ui) {
         else { box.style.left = snap(s.x + dx) + 'px'; box.style.top = snap(s.y + dy) + 'px'; }
       }
       g.dx = dx; g.dy = dy;
+      const byId = new Map(all().map((n) => [n.id, n]));
+      for (const [id, s] of g.start) {
+        const n = byId.get(id);
+        if (!n) continue;
+        if (g.kind === 'resize') Object.assign(n, g.size || {});
+        else if (n.type === 'arrow') Object.assign(n, { x: s.x + dx, y: s.y + dy });
+        else Object.assign(n, { x: snap(s.x + dx), y: snap(s.y + dy) });
+      }
+      drawEdges(byId);
     } else if (g.kind === 'marquee') {
       const m = q('.bd-marquee'), r = pane.getBoundingClientRect();
       const a = { x: g.from.x * view.z + view.x, y: g.from.y * view.z + view.y }, b = { x: e.clientX - r.left, y: e.clientY - r.top };
@@ -276,13 +289,13 @@ export function mountBoard(el, ydoc, ui) {
     gesture = null;
     if (!g) return;
     if (g.kind === 'arrow') {
-      q('.bd-rubber').hidden = true;
+      q('.bd-rubber').setAttribute('hidden', '');
       if (g.to && Math.hypot(g.to.x - g.from.x, g.to.y - g.from.y) * view.z > 8) select([add(arrowNode([g.from.x, g.from.y], [g.to.x, g.to.y], color))]);
     } else if (g.kind === 'rect' || g.kind === 'ellipse') {
       q('.bd-live')?.remove();
       if (g.box) select([add({ type: 'shape', shape: g.kind, ...g.box, ...(color && { color }) })]);
     } else if (g.kind === 'link') {
-      q('.bd-rubber').hidden = true; pane.classList.remove('linking');
+      q('.bd-rubber').setAttribute('hidden', ''); pane.classList.remove('linking');
       const under = document.elementsFromPoint(e.clientX, e.clientY);
       const to = under.map((x) => x.closest?.('.bd-node, .bd-arrow')).find(Boolean)?.dataset.id, target = to && nodes.get(to)?.toJSON();
       if (target && to !== g.from) {

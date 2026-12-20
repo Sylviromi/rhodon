@@ -334,6 +334,7 @@ function renderTree() {
     } else {
       const f = r.file;
       row.className = 'node file' + (cur?.id === f.id ? ' sel' : '');
+      if (r.depth) row.style.cssText = toneStyle(r.hues[r.depth - 1]);
       row.innerHTML = `${connectors(r)}${isBoard(f.path) ? ICON.board : ICON.note}<span class="name">${esc(baseName(f.path))}</span>${wrap(marks.get(f.id))}`;
       row.onclick = () => openFile(f.id);
       row.oncontextmenu = (e) => ctxMenu(e, { file: f });
