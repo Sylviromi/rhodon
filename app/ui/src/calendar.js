@@ -470,13 +470,23 @@ export function mountCalendar(el, ydoc, ui) {
   q('.cal-pop').onclick = (ev) => { const b = ev.target.closest('.cal-rem'); if (b) { q('.cal-pop').hidden = true; anchor = b.dataset.date; setView('day'); } };
   const ticker = setInterval(badge, 30000);
   q('.cal-region').onchange = () => settings.set('holidayRegion', q('.cal-region').value);
-  el.querySelectorAll('[data-go]').forEach((b) => (b.onclick = () => {
-    const go = +b.dataset.go;
-    if (!go) anchor = localToday();
-    else if (view === 'month') { const [y, m] = step(+anchor.slice(0, 4), +anchor.slice(5, 7) - 1, go); anchor = `${y}-${String(m + 1).padStart(2, '0')}-01`; }
-    else anchor = addDays(anchor, view === 'week' ? 7 * go : go);
+  // -1 back, 1 forward by the period shown, 0 today
+  const go = (n) => {
+    if (!n) anchor = localToday();
+    else if (view === 'month') { const [y, m] = step(+anchor.slice(0, 4), +anchor.slice(5, 7) - 1, n); anchor = `${y}-${String(m + 1).padStart(2, '0')}-01`; }
+    else anchor = addDays(anchor, view === 'week' ? 7 * n : n);
     draw();
-  }));
+  };
+  el.querySelectorAll('[data-go]').forEach((b) => (b.onclick = () => go(+b.dataset.go)));
+  // a sideways swipe turns the page; touch events, since scrolling cancels pointer events
+  let swipe = null;
+  q('.cal-main').addEventListener('touchstart', (t) => { swipe = t.touches.length === 1 && !t.target.closest('.tg-ev') ? { x: t.touches[0].clientX, y: t.touches[0].clientY } : null; }, { passive: true });
+  q('.cal-main').addEventListener('touchend', (t) => {
+    const s = swipe, e = t.changedTouches[0]; swipe = null;
+    if (!s) return;
+    const dx = e.clientX - s.x, dy = e.clientY - s.y;
+    if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy)) go(dx < 0 ? 1 : -1);
+  });
   const setView = (v) => { view = v; localStorage.setItem('calView', v); draw(); };
   el.querySelectorAll('[data-view]').forEach((b) => (b.onclick = () => setView(b.dataset.view)));
   q('.cal-main').onmouseover = (ev) => {

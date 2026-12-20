@@ -87,6 +87,7 @@ fun SettingsPage(model: AppModel, activity: MainActivity) {
                 }
                 Divider()
                 Toggle("Spell check", null, model.spellcheck) { model.setSetting("spellcheck", it) }
+                Divider()
                 Toggle("Live preview", "Hide markdown marks except on the line being edited", model.live) { model.setSetting("live", it) }
             }
             Section("You")

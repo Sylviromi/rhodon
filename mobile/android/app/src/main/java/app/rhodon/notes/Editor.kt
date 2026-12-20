@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.util.Log
 import android.view.ViewGroup
+import android.view.inputmethod.InputMethodManager
 import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -83,6 +84,18 @@ class Editor(private val activity: MainActivity, private val model: AppModel) {
         }
     }
 
+    /** Drop focus and the keyboard, for when something covers the page (the drawer, a settings page):
+     *  a focused WebView keeps drawing its caret handle, a popup above everything. */
+    fun blur() = web.post {
+        call("blur")
+        web.clearFocus()
+        hideKeyboard()
+    }
+
+    private fun hideKeyboard() {
+        activity.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(web.windowToken, 0)
+    }
+
     private fun openUrl(url: String) {
         try {
             activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
@@ -125,6 +138,7 @@ class Editor(private val activity: MainActivity, private val model: AppModel) {
         "write_loose" -> { model.writeLoose(a.getString("text")); "null" }
         "open_url" -> { openUrl(a.getString("url")); "null" }
         "debug_log" -> { Log.d("rhodon", a.optString("msg")); "null" }
+        "hide_keyboard" -> { activity.runOnUiThread { hideKeyboard() }; "null" }
         "notify_schedule" -> {
             val items = a.getJSONArray("items")
             Reminders.schedule(activity, items)

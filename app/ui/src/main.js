@@ -826,8 +826,9 @@ let cal = null;
 async function openCalendar(date) {
   drawer(false);
   if (cal) { cal.view?.show(date || cal.date); return; }
+  const from = cur?.id;
   closeCurrent(); setPreview(false);
-  const mine = cal = { view: null, date };
+  const mine = cal = { view: null, date, from };
   localStorage.setItem(lastKey, CALENDAR_ID);
   $('title').textContent = 'Calendar'; document.body.classList.add('cal-open');
   try { await loadCalendar(); } catch { if (cal === mine) closeCalendar('The calendar could not be opened.'); return; }
@@ -1421,7 +1422,18 @@ if (embedded) {
   const host = window.RhodonHost;
   new MutationObserver(() => host.title($('title').textContent, cur?.id || (cal ? CALENDAR_ID : ''))).observe($('title'), { childList: true, characterData: true, subtree: true });
   const setUser = (k, v) => { const a = cur?.awareness, u = a?.getLocalState()?.user; if (u) a.setLocalStateField('user', { ...u, [k]: v }); };
+  // Android leaves the keyboard up when focus moves from a field to a button; drop it once nothing editable has focus
+  document.addEventListener('focusout', () => setTimeout(() => {
+    if (!document.activeElement?.matches('input:not([type=checkbox]):not([type=radio]), textarea, select, [contenteditable="true"]')) T.core.invoke('hide_keyboard').catch(() => {});
+  }));
   window.embed = {
+    blur: () => document.activeElement?.blur(),
+    // the phone's Back in the calendar: an open event first, then back to the note it was opened from
+    back() {
+      if (!$('modal').hidden) closeModal();
+      else if (cal?.from && files.some((f) => f.id === cal.from)) openFile(cal.from);
+      else closeCalendar();
+    },
     calendar: (date) => openCalendar(date || undefined),
     async open(id) { if (!files.some((f) => f.id === id)) await refreshFiles(); await openFile(id); },
     format(cmd) { if (cur?.view) FORMAT[cmd](cur.view); },

@@ -2,7 +2,8 @@ package app.rhodon.notes
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -62,7 +63,10 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.boundsInParent
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.TextRange
@@ -104,6 +108,8 @@ fun MainScreen(model: AppModel, activity: MainActivity) {
     }
     LaunchedEffect(drawer) { snapshotFlow { drawer.targetValue }.collect { model.drawerOpen = it == DrawerValue.Open } }
     BackHandler(model.drawerOpen) { model.drawerOpen = false }
+    BackHandler(model.noteId == CALENDAR && !model.drawerOpen && model.pages.isEmpty()) { model.editor?.call("back") }
+    LaunchedEffect(model.drawerOpen, model.pages.size) { if (model.drawerOpen || model.pages.isNotEmpty()) model.editor?.blur() }
     BackHandler(model.preview && !model.drawerOpen) { model.showPreview(false) }
     var ask by remember { mutableStateOf<Ask?>(null) }
     var target by remember { mutableStateOf<Target?>(null) }
@@ -119,7 +125,27 @@ fun MainScreen(model: AppModel, activity: MainActivity) {
             }
         },
     ) {
-        Box(Modifier.fillMaxSize()) {
+        // the left edge band (placed below) opens the drawer with a swipe. Watched on the way down to the page
+        // rather than caught by the band itself, so a tap there still reaches the page's buttons
+        var edge by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+        Box(Modifier.fillMaxSize().pointerInput(model.drawerOpen) {
+            if (model.drawerOpen) return@pointerInput
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                if (edge?.contains(down.position) != true) return@awaitEachGesture
+                var dx = 0f
+                var dy = 0f
+                while (true) {
+                    val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                    if (!change.pressed) break
+                    dx += change.positionChange().x
+                    dy += change.positionChange().y
+                    // mostly vertical: a scroll, leave it to the page
+                    if (kotlin.math.abs(dy) > kotlin.math.abs(dx) && kotlin.math.abs(dy) > viewConfiguration.touchSlop) break
+                    if (dx > EdgeSwipeOpenThreshold.toPx()) { model.drawerOpen = true; change.consume(); break }
+                }
+            }
+        }) {
             Column(Modifier.fillMaxSize().background(p.crust).systemBarsPadding().imePadding().padding(Gap)) {
                 TopBar(model, onRename = { files -> files?.let { f -> ask = Ask("Rename", f.name, "Rename") { model.rename(f, it) } } },
                     onMenu = { target = it }, onLinks = { model.act { links = model.backlinks() } })
@@ -144,28 +170,17 @@ fun MainScreen(model: AppModel, activity: MainActivity) {
                     with(density) { if (inset.toDp() > edgeWidth) edgeWidth = inset.toDp() + 8.dp }
                     onDispose { view.systemGestureExclusionRects = emptyList() }
                 }
-                // only this edge strip opens the drawer on swipe; a cancelled (mostly vertical) drag here falls through to scrolling.
-                // It starts below the top bar, or a wide gesture inset would cover the menu button and eat its taps.
+                // only this edge band opens the drawer on swipe; it starts below the top bar, clear of the menu button
                 Box(
                     Modifier.align(Alignment.CenterStart).fillMaxHeight().statusBarsPadding().padding(top = Gap + 52.dp + Gap).width(edgeWidth)
                         .onGloballyPositioned { c ->
                             // Android honours at most 200dp of exclusion per edge, keeping the bottom-most part of a
                             // taller request; so ask for one 200dp band mid-screen, where the thumb starts a swipe
                             val b = c.boundsInWindow()
+                            edge = c.boundsInParent()
                             val half = with(density) { 100.dp.toPx() }.coerceAtMost(b.height / 2)
                             val mid = b.top + b.height * 0.55f
                             view.systemGestureExclusionRects = listOf(android.graphics.Rect(b.left.toInt(), (mid - half).toInt(), b.right.toInt(), (mid + half).toInt()))
-                        }
-                        .pointerInput(Unit) {
-                            var dragged = 0f
-                            detectHorizontalDragGestures(
-                                onDragStart = { dragged = 0f },
-                                onHorizontalDrag = { change, amount ->
-                                    dragged += amount
-                                    if (dragged > EdgeSwipeOpenThreshold.toPx()) model.drawerOpen = true
-                                    change.consume()
-                                },
-                            )
                         },
                 )
             }
