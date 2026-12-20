@@ -1,6 +1,9 @@
 package app.rhodon.notes
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -20,6 +23,17 @@ class MainActivity : FragmentActivity() {
     private val picker = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         imageCallback?.onReceiveValue(uri?.let { arrayOf(it) } ?: emptyArray())
         imageCallback = null
+    }
+
+    private val notifyPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+
+    /** Asked once, the first time the calendar has a reminder to deliver. */
+    fun askNotifications() {
+        val prefs = getSharedPreferences("reminders", MODE_PRIVATE)
+        if (Build.VERSION.SDK_INT < 33 || prefs.getBoolean("asked", false)) return
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
+        prefs.edit().putBoolean("asked", true).apply()
+        notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
     /** The editor's image button: Android's photo picker, answered back to the page's file input. */
@@ -48,6 +62,8 @@ class MainActivity : FragmentActivity() {
             Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)?.let { model.pendingShare = it to (intent.getStringExtra(Intent.EXTRA_SUBJECT) ?: "") }
             Intent.ACTION_VIEW -> intent.data?.let { model.openLoose(it, displayName(it)) }
         }
+        // a tapped reminder opens the calendar on its day
+        intent?.getStringExtra(Reminders.EXTRA_DATE)?.let { model.openCalendar(it); intent.removeExtra(Reminders.EXTRA_DATE) }
         intent?.action = null
     }
 

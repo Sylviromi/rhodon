@@ -18,8 +18,8 @@ export function activeLines(state, focused = true) {
 }
 
 // What to do with each piece of markup between from and to, on lines not in `active`:
-// { from, to, kind } with kind 'hide', 'bullet', 'rule', 'image' (with src, alt), or
-// 'line' (a class for the whole line, at from).
+// { from, to, kind } with kind 'hide', 'bullet', 'rule', 'image' (with src, alt),
+// 'line' (a class for the whole line, at from) or 'mark' (a class for the range).
 export function liveRanges(state, active, from = 0, to = state.doc.length) {
   const out = [];
   const doc = state.doc;
@@ -29,13 +29,20 @@ export function liveRanges(state, active, from = 0, to = state.doc.length) {
     from, to,
     enter(n) {
       const name = n.name;
-      if (name === 'FencedCode' || name === 'CodeBlock') return false;
+      if (name === 'FencedCode' || name === 'CodeBlock') {
+        // a code block gets the rendered view's background; its ``` lines hide unless being edited
+        for (let p = n.from; p <= n.to;) { const l = doc.lineAt(p); out.push({ from: l.from, to: l.from, kind: 'line', cls: 'cm-lp-codeblock' }); p = l.to + 1; }
+        if (name === 'FencedCode') for (const m of n.node.getChildren('CodeMark')) { const l = doc.lineAt(m.from); if (idle(m.from)) out.push({ from: l.from, to: l.to, kind: 'hide' }); }
+        return false;
+      }
       if (!idle(n.from)) return;
       if (name === 'HeaderMark' && n.node.parent?.name.startsWith('ATXHeading')) {
         // the opening hashes with the space after them, or closing hashes with the space before
         const opening = n.from === n.node.parent.from;
         if (opening) out.push({ from: n.from, to: doc.sliceString(n.to, n.to + 1) === ' ' ? n.to + 1 : n.to, kind: 'hide' });
         else out.push({ from: doc.sliceString(n.from - 1, n.from) === ' ' ? n.from - 1 : n.from, to: n.to, kind: 'hide' });
+      } else if (name === 'InlineCode') {
+        out.push({ from: n.from, to: n.to, kind: 'mark', cls: 'cm-lp-code' });
       } else if (name === 'EmphasisMark' || name === 'StrikethroughMark' || (name === 'CodeMark' && n.node.parent?.name === 'InlineCode')) {
         out.push({ from: n.from, to: n.to, kind: 'hide' });
       } else if (name === 'Image') {
@@ -112,6 +119,7 @@ export function livePreview(loadImage) {
         else if (r.kind === 'image') decos.push(Decoration.replace({ widget: new Picture(r.src, r.alt, loadImage) }).range(r.from, r.to));
         else if (r.kind === 'link' && r.to > r.from) decos.push(Decoration.mark({ class: 'cm-lp-link' }).range(r.from, r.to));
         else if (r.kind === 'line') decos.push(Decoration.line({ class: r.cls }).range(r.from));
+        else if (r.kind === 'mark' && r.to > r.from) decos.push(Decoration.mark({ class: r.cls }).range(r.from, r.to));
       }
     }
     return Decoration.set(decos, true);

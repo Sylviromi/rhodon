@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -88,15 +89,20 @@ private sealed interface Target {
 }
 
 /** An open text prompt: title, starting text, what to do with the answer. */
-private data class Ask(val title: String, val start: String, val ok: String, val done: (String) -> Unit)
+private data class Ask(val title: String, val start: String, val ok: String, val blank: Boolean = false, val done: (String) -> Unit)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MainScreen(model: AppModel, activity: MainActivity) {
     val p = LocalPalette.current
     val drawer = rememberDrawerState(if (model.drawerOpen) DrawerValue.Open else DrawerValue.Closed)
-    LaunchedEffect(model.drawerOpen) { if (model.drawerOpen) drawer.open() else drawer.close() }
-    LaunchedEffect(drawer) { snapshotFlow { drawer.isOpen }.collect { model.drawerOpen = it } }
+    // the flag follows where the drawer is heading, not where it last settled: an open animation cut short
+    // (a drag, a tap mid-swipe) then flips it back, instead of leaving it stuck at true with the drawer
+    // closed, which made the menu button and the edge swipe do nothing until something else reset it
+    LaunchedEffect(model.drawerOpen) {
+        if (model.drawerOpen != (drawer.targetValue == DrawerValue.Open)) { if (model.drawerOpen) drawer.open() else drawer.close() }
+    }
+    LaunchedEffect(drawer) { snapshotFlow { drawer.targetValue }.collect { model.drawerOpen = it == DrawerValue.Open } }
     BackHandler(model.drawerOpen) { model.drawerOpen = false }
     BackHandler(model.preview && !model.drawerOpen) { model.showPreview(false) }
     var ask by remember { mutableStateOf<Ask?>(null) }
@@ -122,7 +128,7 @@ fun MainScreen(model: AppModel, activity: MainActivity) {
                     EditorView(editor, Modifier.fillMaxSize())
                 }
                 // above the keyboard while writing; gone with the keyboard, however it was closed
-                if (WindowInsets.isImeVisible && model.pages.isEmpty() && !model.drawerOpen && !model.preview && ask == null) {
+                if (WindowInsets.isImeVisible && model.pages.isEmpty() && !model.drawerOpen && !model.preview && ask == null && model.noteId != CALENDAR && model.files.none { it.id == model.noteId && it.board }) {
                     Spacer(Modifier.height(Gap))
                     FormatBar(model)
                 }
@@ -138,12 +144,17 @@ fun MainScreen(model: AppModel, activity: MainActivity) {
                     with(density) { if (inset.toDp() > edgeWidth) edgeWidth = inset.toDp() + 8.dp }
                     onDispose { view.systemGestureExclusionRects = emptyList() }
                 }
-                // only this edge strip opens the drawer on swipe; a cancelled (mostly vertical) drag here falls through to scrolling
+                // only this edge strip opens the drawer on swipe; a cancelled (mostly vertical) drag here falls through to scrolling.
+                // It starts below the top bar, or a wide gesture inset would cover the menu button and eat its taps.
                 Box(
-                    Modifier.align(Alignment.CenterStart).fillMaxHeight().width(edgeWidth)
+                    Modifier.align(Alignment.CenterStart).fillMaxHeight().statusBarsPadding().padding(top = Gap + 52.dp + Gap).width(edgeWidth)
                         .onGloballyPositioned { c ->
+                            // Android honours at most 200dp of exclusion per edge, keeping the bottom-most part of a
+                            // taller request; so ask for one 200dp band mid-screen, where the thumb starts a swipe
                             val b = c.boundsInWindow()
-                            view.systemGestureExclusionRects = listOf(android.graphics.Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt()))
+                            val half = with(density) { 100.dp.toPx() }.coerceAtMost(b.height / 2)
+                            val mid = b.top + b.height * 0.55f
+                            view.systemGestureExclusionRects = listOf(android.graphics.Rect(b.left.toInt(), (mid - half).toInt(), b.right.toInt(), (mid + half).toInt()))
                         }
                         .pointerInput(Unit) {
                             var dragged = 0f
@@ -181,7 +192,7 @@ private fun TopBar(model: AppModel, onRename: (NoteFile?) -> Unit, onMenu: (Targ
                 if (dir.isNotEmpty()) Text(dir, color = p.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (model.loose == null) NetDot(model)
-            IconBtn(if (model.preview) Icons.edit else Icons.eye, if (model.preview) "Edit" else "Rendered view", tint = p.fg) { model.showPreview(!model.preview) }
+            if (model.noteId != CALENDAR && file?.board != true) IconBtn(if (model.preview) Icons.edit else Icons.eye, if (model.preview) "Edit" else "Rendered view", tint = p.fg) { model.showPreview(!model.preview) }
             if (file != null) Box {
                 IconBtn(Icons.more, "More") { menu = true }
                 DropdownMenu(menu, { menu = false }, containerColor = p.panel) {
@@ -348,7 +359,7 @@ private fun Drawer(model: AppModel, onLong: (Target) -> Unit, onAsk: (Ask) -> Un
                             .padding(start = 10.dp + 16.dp * r.depth, end = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        val icon = if (r.file != null) Icons.note else if (r.open) Icons.folderOpen else Icons.folder
+                        val icon = if (r.file != null) (if (r.file.board) Icons.board else Icons.note) else if (r.open) Icons.folderOpen else Icons.folder
                         Icon(icon, null, Modifier.size(19.dp), tint = if (r.file != null) p.muted else folderColor(r.name, p))
                         Spacer(Modifier.width(12.dp))
                         Text(r.name, Modifier.weight(1f), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal)
@@ -361,8 +372,10 @@ private fun Drawer(model: AppModel, onLong: (Target) -> Unit, onAsk: (Ask) -> Un
         Panel(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().padding(4.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                 IconBtn(Icons.vaults, "Vaults", tint = p.muted) { model.pages.add(Page.Vaults) }
-                IconBtn(Icons.add, "New note") { model.newNote() }
+                IconBtn(Icons.add, "New note") { onAsk(Ask("New note", "", "Create", blank = true) { model.newNote(name = it) }) }
                 IconBtn(Icons.newFolder, "New folder") { onAsk(Ask("New folder", "", "Create") { model.newFolder(it) }) }
+                IconBtn(Icons.board, "New whiteboard") { onAsk(Ask("New whiteboard", "", "Create", blank = true) { model.newNote(ext = ".canvas", name = it) }) }
+                IconBtn(Icons.calendar, "Calendar") { model.openCalendar() }
                 IconBtn(Icons.settings, "Settings") { model.pages.add(Page.Settings) }
             }
         }
@@ -383,11 +396,12 @@ private fun ItemSheet(model: AppModel, t: Target, onAsk: (Ask) -> Unit, onClose:
             when (t) {
                 is Target.Note -> {
                     item("Rename", Icons.edit) { onAsk(Ask("Rename", t.f.name, "Rename") { model.rename(t.f, it) }) }
-                    item("Version history", Icons.history) { model.showHistory(t.f) }
+                    if (!t.f.board) item("Version history", Icons.history) { model.showHistory(t.f) }
                     item("Delete", Icons.delete, p.red) { model.delete(t.f) }
                 }
                 is Target.Folder -> {
-                    item("New note here", Icons.add) { model.newNote(t.path) }
+                    item("New note here", Icons.add) { onAsk(Ask("New note in ${t.path}", "", "Create", blank = true) { model.newNote(t.path, name = it) }) }
+                    item("New whiteboard here", Icons.board) { onAsk(Ask("New whiteboard in ${t.path}", "", "Create", blank = true) { model.newNote(t.path, ".canvas", it) }) }
                     item("New folder here", Icons.newFolder) { onAsk(Ask("New folder in ${t.path}", "", "Create") { model.newFolder("${t.path}/${it.trim('/')}") }) }
                     item("Rename", Icons.edit) { onAsk(Ask("Rename folder", t.path.substringAfterLast('/'), "Rename") { model.renameDir(t.path, it) }) }
                     item("Delete folder and its notes", Icons.delete, p.red) { model.deleteDir(t.path) }
@@ -408,8 +422,8 @@ private fun TextPrompt(a: Ask, onClose: () -> Unit) {
         onDismissRequest = onClose,
         containerColor = p.panel,
         title = { Text(a.title) },
-        text = { OutlinedTextField(v, { v = it }, Modifier.fillMaxWidth().focusRequester(focus), singleLine = true) },
-        confirmButton = { TextButton({ onClose(); if (v.text.isNotBlank()) a.done(v.text) }) { Text(a.ok) } },
+        text = { OutlinedTextField(v, { v = it }, Modifier.fillMaxWidth().focusRequester(focus), singleLine = true, placeholder = if (a.blank) ({ Text("Untitled") }) else null) },
+        confirmButton = { TextButton({ onClose(); if (a.blank || v.text.isNotBlank()) a.done(v.text) }) { Text(a.ok) } },
         dismissButton = { TextButton(onClose) { Text("Cancel", color = p.muted) } },
     )
 }
@@ -426,7 +440,7 @@ private fun LinksDialog(model: AppModel, hits: List<Hit>, onClose: () -> Unit) {
             LazyColumn {
                 items(hits) { h ->
                     Column(Modifier.fillMaxWidth().clickable { onClose(); model.files.firstOrNull { it.id == h.id }?.let(model::open) }.padding(vertical = 8.dp)) {
-                        Text(h.path.removeSuffix(".md"), fontWeight = FontWeight.SemiBold)
+                        Text(h.path.removeSuffix(".md").removeSuffix(".canvas"), fontWeight = FontWeight.SemiBold)
                         for (l in h.lines.take(2)) Text(l.text.trim(), color = p.muted, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }

@@ -32,6 +32,8 @@ import { SafeAwareness, stalePresence } from './presence.js';
 import { sanitizePreviewHtml, vaultPath } from './preview-html.js';
 import { livePreview } from './live-preview.js';
 import { hostBridge } from './host.js';
+import { mountCalendar, mountMiniCalendar, reminders, CALENDAR_ID } from './calendar.js';
+import { mountBoard } from './canvas.js';
 
 // embedded: the phone app's editor WebView, where Kotlin draws everything around the note
 const embedded = !!window.RhodonHost;
@@ -69,7 +71,7 @@ function showIpcError({ cmd, error, message, suppressed }) {
 }
 const reporter = createReporter(showIpcError);
 // the desktop window handles these itself; every vault command goes through `call` (rhodon-session)
-const PLATFORM = new Set(['app_state', 'system_colors', 'open_url', 'read_loose', 'write_loose', 'update_check', 'update_now', 'update_restart', 'debug_log']);
+const PLATFORM = new Set(['app_state', 'system_colors', 'open_url', 'read_loose', 'write_loose', 'update_check', 'update_now', 'update_restart', 'debug_log', 'notify', 'notify_schedule']);
 const backend = (cmd, args) => (PLATFORM.has(cmd) ? T.core.invoke(cmd, args) : T.core.invoke('call', { cmd, args: args ?? {} }));
 const inv = createInvoker(backend, reporter);
 // Fire-and-forget calls: the failure is already reported, don't leak a rejection.
@@ -99,6 +101,12 @@ $('win-close').onclick = async () => {
   try { await cur?.save?.(); } catch (e) { $('title').textContent = 'Not saved: ' + e; return; }
   winCall('close')();
 };
+// on GNOME the window is transparent and frameless, so the page draws the rounded corners; square when maximized
+if (appWindow && window.__rhodonRounded) {
+  document.documentElement.classList.add('framed');
+  const corners = () => appWindow.isMaximized().then((m) => document.documentElement.classList.toggle('maximized', m)).catch(() => {});
+  corners(); addEventListener('resize', corners);
+}
 $('titlebar').ondblclick = (e) => { if (!e.target.closest('button')) winCall('toggleMaximize')(); };
 for (const el of document.querySelectorAll('.rz')) {
   el.addEventListener('mousedown', (e) => {
@@ -196,9 +204,10 @@ const askText = (title, value = '', sel = [value.length, value.length], attrs = 
   modal(`<h3>${esc(title)}</h3><input id="ask" value="${esc(value)}" ${attrs}><div class="row" style="margin-top:12px;justify-content:flex-end"><button id="ask-no">Cancel</button><button id="ask-ok" class="primary">OK</button></div>`, (close) => {
     const i = $('ask'); i.focus(); i.setSelectionRange(...sel);
     const done = (v) => { close(); res(v); };
-    $('ask-ok').onclick = () => done(i.value.trim() || null);
+    // OK with an empty box gives '', Cancel gives null
+    $('ask-ok').onclick = () => done(i.value.trim());
     $('ask-no').onclick = () => done(null);
-    i.onkeydown = (e) => { if (e.key === 'Enter') done(i.value.trim() || null); if (e.key === 'Escape') done(null); };
+    i.onkeydown = (e) => { if (e.key === 'Enter') done(i.value.trim()); if (e.key === 'Escape') done(null); };
     $('modal').onmousedown = (e) => { if (e.button === 0 && e.target === $('modal')) done(null); };
   });
 });
@@ -257,7 +266,8 @@ function showFatal(error) {
 }
 
 // ---------- file tree ----------
-const baseName = (p) => p.split('/').pop().replace(/\.md$/, '');
+const baseName = (p) => p.split('/').pop().replace(/\.(md|canvas)$/, '');
+const isBoard = (p) => p.endsWith('.canvas');
 let dirs = [];
 let drag = null;
 const unread = new Set();
@@ -330,7 +340,7 @@ function renderTree() {
     } else {
       const f = r.file;
       row.className = 'node file' + (cur?.id === f.id ? ' sel' : '');
-      row.innerHTML = `${connectors(r)}${ICON.note}<span class="name">${esc(baseName(f.path))}</span>${wrap(marks.get(f.id))}`;
+      row.innerHTML = `${connectors(r)}${isBoard(f.path) ? ICON.board : ICON.note}<span class="name">${esc(baseName(f.path))}</span>${wrap(marks.get(f.id))}`;
       row.onclick = () => openFile(f.id);
       row.oncontextmenu = (e) => ctxMenu(e, { file: f });
       row.ondragstart = (e) => { drag = { file: f }; e.dataTransfer.effectAllowed = 'move'; dragGhost(e, row); e.dataTransfer.setData('text/plain', f.path); };
@@ -372,7 +382,7 @@ function ctxMenu(e, target) {
   e.preventDefault(); e.stopPropagation();
   const dir = target.dir ?? '';
   const items = [];
-  if (target.dir !== undefined || !target.file) items.push(['New note here', () => newFile(dir)], ['New folder here', () => newFolder(dir)]);
+  if (target.dir !== undefined || !target.file) items.push(['New note here', () => newFile(dir)], ['New whiteboard here', () => newFile(dir, '.canvas')], ['New folder here', () => newFolder(dir)]);
   if (target.dir !== undefined) items.push(['Rename / move', () => renameDir(dir)], ['Delete folder', () => deleteDir(dir)]);
   if (target.file) items.push(['Rename / move', () => renameFile(target.file)], ['Version history', () => showHistory(target.file)], ['Delete', () => deleteFile(target.file)]);
   const m = $('ctx'); m.innerHTML = '';
@@ -405,20 +415,22 @@ async function refreshFiles() {
 }
 
 // a new note lands next to the open one, named Untitled until renamed from the title bar
-const uniquePath = (dir, name) => {
+const uniquePath = (dir, name, ext = '.md') => {
   const taken = new Set(files.map((f) => f.path));
   let p;
-  for (let n = 1; taken.has(p = joinPath(dir, n === 1 ? `${name}.md` : `${name} ${n}.md`)); n++);
+  for (let n = 1; taken.has(p = joinPath(dir, n === 1 ? `${name}${ext}` : `${name} ${n}${ext}`)); n++);
   return p;
 };
-async function newFile(dir = cur?.path.includes('/') ? cur.path.slice(0, cur.path.lastIndexOf('/')) : '') {
-  const p = uniquePath(dir, 'Untitled');
+async function newFile(dir = cur?.path.includes('/') ? cur.path.slice(0, cur.path.lastIndexOf('/')) : '', ext = '.md') {
+  // the name comes first; left empty it is Untitled, and a name that is taken gets a number
+  const name = await askText(ext === '.canvas' ? 'New whiteboard' : 'New note', '', undefined, 'placeholder="Untitled"');
+  if (name === null) return;
+  const p = uniquePath(dir, name.replace(/\.(md|canvas)$/, '').replace(/^\/+|\/+$/g, '') || 'Untitled', ext);
   if (dir) { openFolders.add(dir + '/'); saveOpen(); }
   try {
     const id = await inv('create_file', { path: p });
     await refreshFiles();
     await openFile(id);
-    toast(`Created ${baseName(p)}`, { action: ['Rename', () => renameCurrent()] });
   } catch {}
 }
 $('btn-new').onclick = () => newFile();
@@ -431,11 +443,12 @@ async function newFolder(parent) {
   await call('create_dir', { path: joinPath(parent, n.replace(/^\/+|\/+$/g, '')) });
 }
 async function renameFile(f) {
-  // the box shows the path without .md and selects just the name, so typing replaces it and keeps the folder
-  const shown = f.path.replace(/\.md$/, '');
+  // the box shows the path without .md (or .canvas) and selects just the name, so typing replaces it and keeps the folder
+  const ext = isBoard(f.path) ? '.canvas' : '.md';
+  const shown = f.path.slice(0, -ext.length);
   const p = await askText('Rename / move', shown, [shown.lastIndexOf('/') + 1, shown.length]);
   if (!p || p === shown) return;
-  await call('rename_file', { id: f.id, path: p.endsWith('.md') ? p : p + '.md' });
+  await call('rename_file', { id: f.id, path: p.endsWith(ext) ? p : p + ext });
 }
 async function renameDir(d) {
   const p = await askText('Rename / move folder', d);
@@ -472,7 +485,7 @@ const hl = HighlightStyle.define([
   { tag: t.emphasis, fontStyle: 'italic' },
   { tag: t.strikethrough, textDecoration: 'line-through' },
   { tag: [t.link, t.url], color: 'var(--accent)' },
-  { tag: t.monospace, color: 'var(--code-fg)' },
+  { tag: t.monospace, color: 'var(--code-fg)', fontFamily: 'ui-monospace, "JetBrains Mono", monospace' },
   { tag: [t.processingInstruction, t.meta, t.quote], color: 'var(--muted)' },
 ]);
 
@@ -592,6 +605,7 @@ $('preview').onclick = (e) => {
   else if (/^(https?:|mailto:)/.test(a.getAttribute('href') || '')) fire('open_url', { url: a.getAttribute('href') });
 };
 function setPreview(on, sideBySide = false) {
+  if (cal || cur?.board) return;
   previewOn = on; split = on && sideBySide;
   $('preview').hidden = !on; $('editor').hidden = !editorShown();
   document.querySelector('main').classList.toggle('split', split);
@@ -613,7 +627,7 @@ function renderCount(doc) {
 
 function closeCurrent(msg) {
   if (!cur) return;
-  cur.view?.destroy(); cur.awareness.destroy(); cur.ydoc.destroy(); cur = null;
+  cur.view?.destroy(); cur.board?.destroy(); cur.awareness.destroy(); cur.ydoc.destroy(); cur = null;
   // Both panes are cleared so a closed note can never leave its preview behind.
   // The notice goes into the pane the reader is actually looking at.
   $('editor').innerHTML = editorShown() ? emptyState(msg) : '';
@@ -631,7 +645,8 @@ const liveImage = (src) => {
   if (!imageCache.has(path)) imageCache.set(path, quietInv('read_image', { path }).catch(() => { imageCache.delete(path); return null; }));
   return Promise.resolve(imageCache.get(path));
 };
-const liveExt = (on) => on !== false ? livePreview(liveImage) : [];
+// live preview also takes the rendered view's font, so editing and reading look alike
+const liveExt = (on) => on !== false ? [livePreview(liveImage), EditorView.editorAttributes.of({ class: 'cm-live' })] : [];
 
 const editorExtensions = (undoKeys, vaultExts, onChange) => [
   keymap.of([...closeBracketsKeymap, ...undoKeys, ...defaultKeymap, indentWithTab]),
@@ -723,6 +738,7 @@ async function openFile(id) {
   if (cur?.id === id) return;
   unread.delete(id);
   closeCurrent();
+  closeCalendar();
   const ydoc = new Y.Doc();
   const awareness = new SafeAwareness(ydoc);
   // This note now has a live awareness; drop the background copy if any.
@@ -747,6 +763,13 @@ async function openFile(id) {
   }
   if (cur !== mine) return;
   Y.applyUpdate(ydoc, fromB64(state), 'remote');
+  if (isBoard(f.path)) {
+    setPreview(false);
+    $('editor').replaceChildren();
+    mine.board = mountBoard($('editor'), ydoc, boardUi(id));
+    renderTree(); renderCount();
+    return;
+  }
   const ytext = ydoc.getText('t');
   const undo = new Y.UndoManager(ytext);
   $('editor').replaceChildren();
@@ -766,6 +789,95 @@ async function openFile(id) {
   renderCount(mine.view.state.doc);
   refreshBacklinks();
 }
+
+// ---------- calendar ----------
+// the vault's one calendar doc: loaded once, small in the sidebar, in full in place of a note
+const calDoc = new Y.Doc();
+calDoc.on('update', (u, origin) => { if (origin !== 'remote') fire('doc_update', { id: CALENDAR_ID, update: toB64(u) }); });
+let calLoad = null;
+const loadCalendar = () => calLoad ??= inv('open_doc', { id: CALENDAR_ID }).then((state) => {
+  Y.applyUpdate(calDoc, fromB64(state), 'remote');
+  if (!embedded) mountMiniCalendar($('mini-cal'), calDoc, openCalendar);
+  checkReminders(); scheduleReminders();
+  calDoc.on('update', () => { checkReminders(); scheduleReminders(); });
+  setInterval(checkReminders, 30000);
+}).catch((e) => { calLoad = null; throw e; });
+
+// A due reminder shows in the app (a toast that opens its day) and as a desktop notification.
+// The phone gets the next two weeks instead, so Android can notify while Rhodon is closed.
+function checkReminders() {
+  const now = Date.now(), seen = new Set(JSON.parse(localStorage.getItem('reminded') || '[]'));
+  // shortcut: reminders missed by over 15 minutes (app closed) only show in the calendar's bell, not as a toast
+  const due = reminders(calDoc.getMap('events'), now - 15 * 60000, now).filter((x) => !seen.has(x.key));
+  for (const x of due) {
+    seen.add(x.key);
+    toast(`${x.title}, ${x.body}`, { action: ['Open', () => openCalendar(x.date)] });
+    if (!embedded) quietInv('notify', { title: x.title, body: x.body }).catch(() => {});
+  }
+  if (due.length) localStorage.setItem('reminded', JSON.stringify([...seen].slice(-300)));
+}
+let scheduleTimer;
+const scheduleReminders = () => {
+  if (!embedded) return;
+  clearTimeout(scheduleTimer);
+  scheduleTimer = setTimeout(() => { const now = Date.now(); quietInv('notify_schedule', { items: reminders(calDoc.getMap('events'), now, now + 14 * 864e5).slice(0, 100) }).catch(() => {}); }, 2000);
+};
+let cal = null;
+async function openCalendar(date) {
+  drawer(false);
+  if (cal) { cal.view?.show(date || cal.date); return; }
+  closeCurrent(); setPreview(false);
+  const mine = cal = { view: null, date };
+  localStorage.setItem(lastKey, CALENDAR_ID);
+  $('title').textContent = 'Calendar'; document.body.classList.add('cal-open');
+  try { await loadCalendar(); } catch { if (cal === mine) closeCalendar('The calendar could not be opened.'); return; }
+  if (cal !== mine) return;
+  $('editor').replaceChildren();
+  mine.view = mountCalendar($('editor'), calDoc, { dialog: dlg, toast, files: () => files, openNote: openFile, date });
+}
+function closeCalendar(msg) {
+  if (!cal) return;
+  cal.view?.destroy(); cal = null;
+  $('editor').innerHTML = emptyState(msg);
+  $('title').textContent = 'No note open'; document.body.classList.remove('cal-open');
+}
+
+// ---------- whiteboards ----------
+// what a board needs from the app: notes to link, images to show and upload
+const boardUi = (id) => ({
+  key: 'board:' + id,
+  files: () => files,
+  openNote: (nid) => openFile(nid),
+  markdown: (text) => sanitizePreviewHtml(marked.parse(text)),
+  noteText: async (nid) => { const d = new Y.Doc(); Y.applyUpdate(d, fromB64(await quietInv('open_doc', { id: nid }))); const t = d.getText('t').toString(); d.destroy(); return t; },
+  loadImage: liveImage,
+  pickImage: () => new Promise((res) => {
+    const input = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*' });
+    input.onchange = async () => {
+      const f = imagesOf(input.files)[0];
+      if (!f) return res(null);
+      if (f.size > 8 * 1024 * 1024) { toast(`${f.name || 'Image'} is larger than 8 MB`, { error: true }); return res(null); }
+      res(await inv('save_attachment', { name: f.name || 'image', data: toB64(new Uint8Array(await f.arrayBuffer())) }).catch(() => null));
+    };
+    input.click();
+  }),
+  pickNote: () => new Promise((res) => {
+    modal(`<input id="pn" placeholder="Note for the card..."><div id="pn-list" style="margin-top:8px;max-height:50vh;overflow:auto"></div>`, (close) => {
+      const notes = files.filter((f) => !isBoard(f.path));
+      const done = (nid) => { res(nid); close(); };
+      const draw = () => {
+        const q = $('pn').value.toLowerCase();
+        const list = notes.filter((f) => f.path.toLowerCase().includes(q)).slice(0, 50);
+        $('pn-list').innerHTML = list.map((f) => `<div class="sw-item" data-id="${esc(f.id)}">${esc(f.path)}</div>`).join('') || '<div class="muted">No match</div>';
+        $('pn-list').querySelectorAll('.sw-item').forEach((x) => (x.onclick = () => done(x.dataset.id)));
+      };
+      $('pn').oninput = draw;
+      $('pn').onkeydown = (e) => { if (e.key === 'Escape') done(null); if (e.key === 'Enter') $('pn-list').querySelector('.sw-item')?.click(); };
+      $('modal').onmousedown = (e) => { if (e.button === 0 && e.target === $('modal')) done(null); };
+      $('pn').focus(); draw();
+    });
+  }),
+});
 
 // ---------- backlinks ----------
 // a title-bar pill counts the notes that link to the open one; it lists them with the linking lines
@@ -1227,6 +1339,7 @@ async function listen() {
       const { id, update } = e.payload;
       if (id === 'manifest') refreshFiles().catch(() => {});
       else if (cur && cur.id === id) Y.applyUpdate(cur.ydoc, fromB64(update), 'remote');
+      else if (id === CALENDAR_ID) Y.applyUpdate(calDoc, fromB64(update), 'remote');
       else { unread.add(id); renderTree(); clearTimeout(linksTimer); linksTimer = setTimeout(refreshBacklinks, 1000); }
     }),
     aware: onEvent('aware', (e) => {
@@ -1259,6 +1372,7 @@ async function showApp() {
   if (!info.vault.server) { netState = { online: false, msg: 'local only' }; renderNet(); }
   await listen();
   try { await refreshFiles(); } catch { /* reported by inv; the tree stays empty */ }
+  loadCalendar().catch(() => {});
   try {
     const net = await inv('net_state');
     if (net) { netState = { online: net.state === 'online', msg: net.msg || '' }; renderNet(); }
@@ -1291,6 +1405,7 @@ async function saveShared({ share: text, subject }) {
       // the double-clicked note, else the one open when the app last closed
       const f = files.find((x) => x.path === st.open?.note) || files.find((x) => x.id === localStorage.getItem(lastKey));
       if (f) openFile(f.id);
+      else if (localStorage.getItem(lastKey) === CALENDAR_ID) openCalendar();
     } else await showWelcome(st.error);
     if (embedded) { window.RhodonHost.title($('title').textContent, cur?.id || ''); window.RhodonHost.ready(); }
   } catch (error) { showFatal(error); }
@@ -1301,9 +1416,10 @@ window.__rhodon = { openFile, inv, checkUpdate, get cur() { return cur; }, get f
 // what the phone app's Kotlin side calls; it learns the open note from the title
 if (embedded) {
   const host = window.RhodonHost;
-  new MutationObserver(() => host.title($('title').textContent, cur?.id || '')).observe($('title'), { childList: true, characterData: true, subtree: true });
+  new MutationObserver(() => host.title($('title').textContent, cur?.id || (cal ? CALENDAR_ID : ''))).observe($('title'), { childList: true, characterData: true, subtree: true });
   const setUser = (k, v) => { const a = cur?.awareness, u = a?.getLocalState()?.user; if (u) a.setLocalStateField('user', { ...u, [k]: v }); };
   window.embed = {
+    calendar: (date) => openCalendar(date || undefined),
     async open(id) { if (!files.some((f) => f.id === id)) await refreshFiles(); await openFile(id); },
     format(cmd) { if (cur?.view) FORMAT[cmd](cur.view); },
     preview: (on) => setPreview(on),

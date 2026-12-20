@@ -125,6 +125,12 @@ class Editor(private val activity: MainActivity, private val model: AppModel) {
         "write_loose" -> { model.writeLoose(a.getString("text")); "null" }
         "open_url" -> { openUrl(a.getString("url")); "null" }
         "debug_log" -> { Log.d("rhodon", a.optString("msg")); "null" }
+        "notify_schedule" -> {
+            val items = a.getJSONArray("items")
+            Reminders.schedule(activity, items)
+            if (items.length() > 0) activity.runOnUiThread { activity.askNotifications() }
+            "null"
+        }
         else -> throw IllegalArgumentException("$cmd is not available on the phone")
     }
 }

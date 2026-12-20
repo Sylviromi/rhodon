@@ -7,7 +7,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 use std::path::{Component, Path, PathBuf};
 use yrs::updates::{decoder::Decode, encoder::Encode};
-use yrs::{Any, Doc, GetString, Map, Origin, Out, ReadTxn, Snapshot, StateVector, Text, Transact, Update};
+use yrs::types::ToJson;
+use yrs::{Any, Doc, GetString, Map, MapPrelim, Origin, Out, ReadTxn, Snapshot, StateVector, Text, Transact, Update};
 
 pub const MANIFEST: &str = "manifest";
 
@@ -198,6 +199,42 @@ pub fn is_image(path: &str) -> bool {
     matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "avif")
 }
 
+/// Whiteboards sit in the tree next to notes; their doc holds maps of nodes and edges instead of text.
+pub fn is_canvas(path: &str) -> bool {
+    path.ends_with(".canvas")
+}
+
+/// JSON with object keys sorted, so a whiteboard's file only changes when the board does.
+fn sorted_json(a: &Any, out: &mut String) {
+    match a {
+        Any::Map(m) => {
+            let mut keys: Vec<_> = m.keys().collect();
+            keys.sort();
+            out.push('{');
+            for (i, k) in keys.into_iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push_str(&serde_json::to_string(k.as_str()).unwrap_or_default());
+                out.push(':');
+                sorted_json(&m[k], out);
+            }
+            out.push('}');
+        }
+        Any::Array(xs) => {
+            out.push('[');
+            for (i, x) in xs.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                sorted_json(x, out);
+            }
+            out.push(']');
+        }
+        other => out.push_str(&serde_json::to_string(other).unwrap_or_default()),
+    }
+}
+
 fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, String>, imgs: &mut HashSet<String>) -> Result<()> {
     for e in std::fs::read_dir(dir)? {
         let e = e?;
@@ -208,7 +245,7 @@ fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, String>, imgs: &mut 
         let rel = || Ok::<_, anyhow::Error>(p.strip_prefix(root)?.to_string_lossy().replace('\\', "/"));
         if e.file_type()?.is_dir() {
             walk(root, &p, out, imgs)?;
-        } else if p.extension().is_some_and(|x| x == "md") {
+        } else if p.extension().is_some_and(|x| x == "md" || x == "canvas") {
             if let Ok(s) = std::fs::read_to_string(&p) {
                 out.insert(rel()?, s);
             }
@@ -485,7 +522,7 @@ impl Vault {
     }
 
     fn add_file_with(&mut self, path: &str, text: &str) -> Result<String> {
-        let path = if path.ends_with(".md") { path.to_string() } else { format!("{path}.md") };
+        let path = if path.ends_with(".md") || is_canvas(path) { path.to_string() } else { format!("{path}.md") };
         if !safe_path(&path) {
             bail!("invalid path");
         }
@@ -507,7 +544,9 @@ impl Vault {
     }
 
     pub fn rename_file(&mut self, id: &str, path: &str) -> Result<()> {
-        if !safe_path(path) || !path.ends_with(".md") {
+        // a note stays a note and a whiteboard a whiteboard
+        let canvas = self.entries().get(id).is_some_and(|p| is_canvas(p));
+        if !safe_path(path) || !(if canvas { is_canvas(path) } else { path.ends_with(".md") }) {
             bail!("invalid path");
         }
         if self.entries().values().any(|p| p == path) {
@@ -543,7 +582,7 @@ impl Vault {
     /// Keep a deleted note's last text in this device's trash, whoever deleted it
     /// (this app, a file manager, or another device). Once per deletion.
     fn trash_note(&mut self, id: &str, path: &str) {
-        let entry = TrashEntry { id: id.to_string(), path: path.to_string(), text: self.text(id), deleted_at: now_secs() };
+        let entry = TrashEntry { id: id.to_string(), path: path.to_string(), text: self.content(id, path), deleted_at: now_secs() };
         let dir = self.trash_dir();
         if std::fs::create_dir_all(&dir).is_err() {
             return;
@@ -594,7 +633,8 @@ impl Vault {
     /// Keep the note's current text as a version on this device. The newest version follows
     /// the note until it is HISTORY_EVERY old, then a new one starts; `keep` pins this one.
     fn snapshot_as(&mut self, id: &str, keep: bool) {
-        if !valid_id(id) || !self.entries().contains_key(id) {
+        // shortcut: whiteboards keep no versions; they need their own design if wanted
+        if !valid_id(id) || !self.entries().get(id).is_some_and(|p| p.ends_with(".md")) {
             return;
         }
         let text = self.text(id);
@@ -679,7 +719,7 @@ impl Vault {
     /// tombstone, so it cannot be resurrected under the same id.
     pub fn restore_trash(&mut self, key: &str) -> Result<String> {
         let entry = self.read_trash(key)?;
-        let mut path = if safe_path(&entry.path) && entry.path.ends_with(".md") {
+        let mut path = if safe_path(&entry.path) && (entry.path.ends_with(".md") || is_canvas(&entry.path)) {
             entry.path.clone()
         } else {
             format!("restored-{}.md", &entry.id[..entry.id.len().min(6)])
@@ -687,7 +727,13 @@ impl Vault {
         if self.entries().values().any(|p| *p == path) {
             path = conflict_name(&path, &rand_hex(4));
         }
-        let id = self.add_file_with(&path, &entry.text)?;
+        let id = if is_canvas(&path) {
+            let id = self.add_file_with(&path, "")?;
+            self.set_board(&id, &entry.text)?;
+            id
+        } else {
+            self.add_file_with(&path, &entry.text)?
+        };
         if let Ok(p) = self.trash_path(key) {
             let _ = std::fs::remove_file(p);
         }
@@ -736,7 +782,7 @@ impl Vault {
             if let Some(parent) = full.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            write_atomic(&full, self.text(&id).as_bytes())?;
+            write_atomic(&full, self.content(&id, &path).as_bytes())?;
             report.notes += 1;
         }
         for (id, path) in self.attachments() {
@@ -943,6 +989,84 @@ impl Vault {
         self.dirty.insert(id.to_string());
     }
 
+    /// What a file holds on disk: a note's text, or a whiteboard in Obsidian's .canvas JSON shape
+    /// (nodes and edges as lists with ids; a note card is a "file" node with the note's path).
+    pub fn content(&mut self, id: &str, path: &str) -> String {
+        if !is_canvas(path) {
+            return self.text(id);
+        }
+        let notes = self.entries();
+        let d = self.doc(id);
+        let (nodes, edges) = (d.get_or_insert_map("nodes"), d.get_or_insert_map("edges"));
+        let txn = d.transact();
+        let list = |all: Any, rename: &dyn Fn(&mut HashMap<String, Any>)| -> Any {
+            let Any::Map(all) = all else { return Any::Array(Vec::new().into()) };
+            let mut ids: Vec<&String> = all.keys().collect();
+            ids.sort();
+            ids.into_iter().filter_map(|k| match &all[k] {
+                Any::Map(f) => {
+                    let mut f = f.as_ref().clone();
+                    f.insert("id".into(), Any::from(k.as_str()));
+                    rename(&mut f);
+                    Some(Any::from(f))
+                }
+                _ => None,
+            }).collect::<Vec<_>>().into()
+        };
+        let node = |f: &mut HashMap<String, Any>| {
+            if matches!(f.get("type"), Some(Any::String(t)) if &**t == "note") {
+                let path = match f.remove("noteId") { Some(Any::String(n)) => notes.get(&*n).cloned().unwrap_or_default(), _ => String::new() };
+                f.insert("type".into(), Any::from("file"));
+                f.insert("file".into(), Any::from(path));
+            }
+        };
+        let edge = |f: &mut HashMap<String, Any>| {
+            for (ours, theirs) in [("from", "fromNode"), ("to", "toNode")] {
+                if let Some(v) = f.remove(ours) {
+                    f.insert(theirs.into(), v);
+                }
+            }
+        };
+        let board: HashMap<String, Any> = [("nodes".to_string(), list(nodes.to_json(&txn), &node)), ("edges".to_string(), list(edges.to_json(&txn), &edge))].into_iter().collect();
+        let mut out = String::new();
+        sorted_json(&Any::from(board), &mut out);
+        out
+    }
+
+    /// Put a whiteboard back from its .canvas JSON (a trashed board being restored).
+    fn set_board(&mut self, id: &str, json: &str) -> Result<()> {
+        let Any::Map(top) = Any::from_json(json)? else { bail!("not a whiteboard") };
+        let by_path: HashMap<String, String> = self.entries().into_iter().map(|(i, p)| (p, i)).collect();
+        let d = self.doc(id);
+        let maps = [("nodes", d.get_or_insert_map("nodes")), ("edges", d.get_or_insert_map("edges"))];
+        let mut txn = d.transact_mut();
+        for (key, m) in maps {
+            let Some(Any::Array(items)) = top.get(key) else { continue };
+            for item in items.iter() {
+                let Any::Map(f) = item else { continue };
+                let mut f = f.as_ref().clone();
+                let Some(Any::String(k)) = f.remove("id") else { continue };
+                for (theirs, ours) in [("fromNode", "from"), ("toNode", "to")] {
+                    if let Some(v) = f.remove(theirs) {
+                        f.insert(ours.into(), v);
+                    }
+                }
+                // a file node pointing at a note is a note card again
+                if let Some(Any::String(p)) = f.get("file") {
+                    if let Some(note) = by_path.get(&**p).cloned() {
+                        f.remove("file");
+                        f.insert("type".into(), Any::from("note"));
+                        f.insert("noteId".into(), Any::from(note));
+                    }
+                }
+                m.insert(&mut txn, &*k, f.into_iter().collect::<MapPrelim>());
+            }
+        }
+        drop(txn);
+        self.dirty.insert(id.to_string());
+        Ok(())
+    }
+
     pub fn text(&mut self, id: &str) -> String {
         let d = self.doc(id);
         let t = d.get_or_insert_text("t");
@@ -1061,7 +1185,7 @@ impl Vault {
         let mut fresh: HashMap<&str, String> = disk.iter().filter(|(p, _)| !by_path.contains_key(*p) && safe_path(p)).map(|(p, t)| (t.as_str(), p.clone())).collect();
         let mut gone_left = vec![];
         for (id, path) in gone {
-            let to = if is_image(&path) { None } else { fresh.remove(self.text(&id).as_str()) };
+            let to = if is_image(&path) { None } else { let c = self.content(&id, &path); fresh.remove(c.as_str()) };
             match to {
                 Some(to) => {
                     self.manifest_set(&id, Some(&to))?;
@@ -1092,7 +1216,9 @@ impl Vault {
             }
         }
         for (path, content) in disk {
-            if !safe_path(&path) {
+            // shortcut: a whiteboard's file is a read-only mirror; edits to it on disk, or .canvas files
+            // made outside Rhodon, are not read in. Parse the JSON with set_board if that is ever wanted
+            if !safe_path(&path) || is_canvas(&path) {
                 continue;
             }
             let id = match by_path.get(&path) {
@@ -1186,7 +1312,7 @@ impl Vault {
                 }
                 write_atomic(&full, &bytes)?;
             } else {
-                let text = self.text(id);
+                let text = self.content(id, path);
                 if std::fs::read_to_string(&full).ok().as_deref() != Some(text.as_str()) {
                     write_atomic(&full, text.as_bytes())?;
                 }
@@ -1512,6 +1638,86 @@ mod tests {
             let s = a.full_state(&id);
             b.apply(&id, &s).unwrap();
         }
+    }
+
+    #[test]
+    fn calendar_doc_syncs_and_merges_like_any_doc() {
+        let base = std::env::temp_dir().join(format!("rhodon-cal-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let mut a = Vault::create(&base.join("a"), None, None).unwrap();
+        let mut b = Vault::join(&base.join("b"), &a.invite().unwrap()).unwrap();
+        // each side adds an event from its editor, as the calendar view does
+        let add = |v: &mut Vault, key: &str, title: &str| {
+            let ui = Doc::new();
+            ui.transact_mut().apply_update(Update::decode_v1(&v.full_state("calendar")).unwrap()).unwrap();
+            let events = ui.get_or_insert_map("events");
+            let before = ui.transact().state_vector();
+            events.insert(&mut ui.transact_mut(), key, title);
+            let u = ui.transact().encode_diff_v1(&before);
+            v.apply_ui("calendar", &u).unwrap();
+        };
+        add(&mut a, "e1", "Gym");
+        add(&mut b, "e2", "Dentist");
+        assert!(a.pending().unwrap().iter().any(|p| p.doc == "calendar"), "a fresh calendar is pushed like a note");
+        exchange(&mut a, &mut b);
+        exchange(&mut b, &mut a);
+        for v in [&mut a, &mut b] {
+            let d = v.doc("calendar");
+            let events = d.get_or_insert_map("events");
+            assert_eq!(events.len(&d.transact()), 2);
+            v.flush().unwrap();
+        }
+        assert!(a.entries().is_empty(), "the calendar is not a note");
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
+    fn whiteboards_live_in_the_tree_mirror_to_canvas_json_and_come_back_from_trash() {
+        let base = std::env::temp_dir().join(format!("rhodon-canvas-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (da, db) = (base.join("a"), base.join("b"));
+        let mut a = Vault::create(&da, None, None).unwrap();
+        let mut b = Vault::join(&db, &a.invite().unwrap()).unwrap();
+        let note = a.create_file("Plan").unwrap();
+        let board = a.create_file("ideas/Board.canvas").unwrap();
+        // the board's editor adds a card for the note, a text block and an arrow between them
+        let ui = Doc::new();
+        let (nodes, edges) = (ui.get_or_insert_map("nodes"), ui.get_or_insert_map("edges"));
+        let before = ui.transact().state_vector();
+        {
+            let mut t = ui.transact_mut();
+            nodes.insert(&mut t, "n1", MapPrelim::from([("type", Any::from("note")), ("noteId", Any::from(note.as_str())), ("x", Any::from(0.0)), ("y", Any::from(0.0))]));
+            nodes.insert(&mut t, "n2", MapPrelim::from([("type", Any::from("text")), ("text", Any::from("why")), ("x", Any::from(300.0)), ("y", Any::from(0.0))]));
+            edges.insert(&mut t, "e1", MapPrelim::from([("from", Any::from("n1")), ("to", Any::from("n2"))]));
+        }
+        let u = ui.transact().encode_diff_v1(&before);
+        a.apply_ui(&board, &u).unwrap();
+        a.flush().unwrap();
+        let disk = std::fs::read_to_string(da.join("ideas/Board.canvas")).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&disk).unwrap();
+        assert_eq!(json["nodes"][0]["type"], "file", "a note card is an Obsidian file node: {disk}");
+        assert_eq!(json["nodes"][0]["file"], "Plan.md");
+        assert_eq!(json["nodes"][1]["text"], "why");
+        assert_eq!(json["edges"][0]["fromNode"], "n1");
+        a.flush().unwrap();
+        assert_eq!(std::fs::read_to_string(da.join("ideas/Board.canvas")).unwrap(), disk, "stable JSON, no churn");
+        // a scan keeps the board (its file is there) and never reads text into it
+        a.scan_disk().unwrap();
+        assert!(a.entries().contains_key(&board));
+        assert!(a.history(&board).is_empty(), "boards keep no text versions");
+        assert!(a.rename_file(&board, "ideas/Board.md").is_err(), "a board stays a board");
+        a.rename_file(&board, "Board.canvas").unwrap();
+        // syncs like a note
+        exchange(&mut a, &mut b);
+        b.write_disk().unwrap();
+        assert_eq!(std::fs::read_to_string(db.join("Board.canvas")).unwrap(), disk);
+        // trash and restore bring the nodes back, the card still pointing at the note
+        a.delete_file(&board).unwrap();
+        assert!(!da.join("Board.canvas").exists());
+        let key = a.list_trash().into_iter().find(|t| t.path == "Board.canvas").unwrap().key;
+        let back = a.restore_trash(&key).unwrap();
+        assert_eq!(a.content(&back, "Board.canvas"), disk);
+        std::fs::remove_dir_all(&base).ok();
     }
 
     #[test]

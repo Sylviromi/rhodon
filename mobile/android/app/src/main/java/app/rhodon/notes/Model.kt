@@ -20,10 +20,16 @@ import java.net.URL
 enum class Screen { Loading, Welcome, Main }
 
 /** Full-screen pages that slide over the editor, which stays loaded underneath. */
+/** The id the page reports while the vault's calendar is shown instead of a note. */
+const val CALENDAR = "calendar"
+
 enum class Page { Settings, Themes, Vaults, Trash, Search, NewVault, History }
 
 data class NoteFile(val id: String, val path: String) {
-    val name get() = path.substringAfterLast('/').removeSuffix(".md")
+    /** A whiteboard (.canvas) opens in the page's board view instead of the editor. */
+    val board get() = path.endsWith(".canvas")
+    val ext get() = if (board) ".canvas" else ".md"
+    val name get() = path.substringAfterLast('/').removeSuffix(ext)
     val dir get() = path.substringBeforeLast('/', "")
 }
 
@@ -181,12 +187,24 @@ class AppModel(private val app: Rhodon) {
         e.call("setting", "theme", themeName)
         e.call("preview", preview)
         deliverShare()
+        pendingCalendar?.let { pendingCalendar = null; openCalendar(it.ifEmpty { null }) }
     }
 
     fun open(f: NoteFile) {
         drawerOpen = false
         pages.clear()
         editor?.call("open", f.id)
+    }
+
+    private var pendingCalendar: String? = null
+
+    /** The calendar in place of the note, on `date`'s month when given; waits for the page if it is still loading. */
+    fun openCalendar(date: String? = null) {
+        drawerOpen = false
+        pages.clear()
+        preview = false // the page leaves the rendered view to show the calendar
+        if (!ready) { pendingCalendar = date ?: ""; return }
+        editor?.call("calendar", date)
     }
 
     fun showPreview(on: Boolean) {
@@ -219,17 +237,19 @@ class AppModel(private val app: Rhodon) {
 
     // ---- notes and folders ----
 
-    private fun uniquePath(dir: String, name: String): String {
+    private fun uniquePath(dir: String, name: String, ext: String = ".md"): String {
         val taken = files.map { it.path.lowercase() }.toSet()
         val base = if (dir.isEmpty()) name else "$dir/$name"
         var n = 1
-        var p = "$base.md"
-        while (p.lowercase() in taken) p = "$base ${++n}.md"
+        var p = "$base$ext"
+        while (p.lowercase() in taken) p = "$base ${++n}$ext"
         return p
     }
 
-    fun newNote(dir: String = "") = act {
-        val id = unquote(call("create_file", JSONObject().put("path", uniquePath(dir, "Untitled"))))
+    /** A new note or whiteboard named [name]; left empty it is Untitled, a taken name gets a number. */
+    fun newNote(dir: String = "", ext: String = ".md", name: String = "") = act {
+        val base = name.trim().removeSuffix(ext).trim('/').ifEmpty { "Untitled" }
+        val id = unquote(call("create_file", JSONObject().put("path", uniquePath(dir, base, ext))))
         refreshFiles()
         files.firstOrNull { it.id == id }?.let { open(it) }
     }
@@ -241,16 +261,16 @@ class AppModel(private val app: Rhodon) {
 
     /** Renames within the current folder; drag the row in the drawer to move it to another folder. */
     fun rename(f: NoteFile, typed: String) = act {
-        val name = typed.trim().removeSuffix(".md").substringAfterLast('/')
+        val name = typed.trim().removeSuffix(f.ext).substringAfterLast('/')
         if (name.isEmpty()) return@act
-        val path = (if (f.dir.isEmpty()) name else "${f.dir}/$name") + ".md"
+        val path = (if (f.dir.isEmpty()) name else "${f.dir}/$name") + f.ext
         if (path != f.path) call("rename_file", JSONObject().put("id", f.id).put("path", path))
         refreshFiles()
     }
 
     /** Moves a note into [destDir], dragged there in the drawer; keeps its name. */
     fun move(f: NoteFile, destDir: String) = act {
-        val path = (if (destDir.isEmpty()) f.name else "$destDir/${f.name}") + ".md"
+        val path = (if (destDir.isEmpty()) f.name else "$destDir/${f.name}") + f.ext
         if (path != f.path) call("rename_file", JSONObject().put("id", f.id).put("path", path))
         refreshFiles()
     }

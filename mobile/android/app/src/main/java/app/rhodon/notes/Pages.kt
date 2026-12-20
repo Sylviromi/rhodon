@@ -325,8 +325,8 @@ fun TrashPage(model: AppModel) {
             else Group {
                 list.forEachIndexed { i, t ->
                     if (i > 0) Divider()
-                    SetRow(t.path.removeSuffix(".md"), DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(t.deletedAt * 1000))) {
-                        TextButton({ model.act { model.call("restore_trash", org.json.JSONObject().put("key", t.key)); model.refreshFiles(); load(); model.toast("Restored ${t.path.removeSuffix(".md")}") } }) { Text("Restore") }
+                    SetRow(t.path.removeSuffix(".md").removeSuffix(".canvas"), DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(t.deletedAt * 1000))) {
+                        TextButton({ model.act { model.call("restore_trash", org.json.JSONObject().put("key", t.key)); model.refreshFiles(); load(); model.toast("Restored ${t.path.removeSuffix(".md").removeSuffix(".canvas")}") } }) { Text("Restore") }
                         IconBtn(Icons.delete, "Delete forever", tint = p.muted) { model.act { model.call("purge_trash", org.json.JSONObject().put("key", t.key)); load() } }
                     }
                 }
@@ -369,7 +369,7 @@ fun SearchPage(model: AppModel) {
                 Panel(Modifier.fillMaxWidth().clickable { model.files.firstOrNull { it.id == h.id }?.let(model::open) }) {
                     Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(h.path.removeSuffix(".md"), Modifier.weight(1f), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(h.path.removeSuffix(".md").removeSuffix(".canvas"), Modifier.weight(1f), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Pill("${h.count}", p.muted, p.bg)
                         }
                         for (l in h.lines.take(3)) Text(l.text.trim(), color = p.muted, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)

@@ -5,7 +5,7 @@
   "build": { "frontendDist": "../ui/dist", "devUrl": "http://localhost:1420" },
   "app": {
     "withGlobalTauri": true,
-    "windows": [{ "title": "Rhodon", "width": 1100, "height": 720, "dragDropEnabled": false, "decorations": false }],
+    "windows": [{ "title": "Rhodon", "width": 1100, "height": 720, "dragDropEnabled": false, "decorations": false, "create": false }],
     "security": {
       "csp": {
         "default-src": "'self'",

@@ -11,11 +11,11 @@ const at = (doc, cursor = doc.length) => {
   ensureSyntaxTree(state, doc.length, 5000);
   return state;
 };
-// the text left visible on idle lines (line classes and link styling do not hide anything)
+// the text left visible on idle lines (line classes, link and code styling do not hide anything)
 const shown = (state, active = activeLines(state)) => {
   let text = state.doc.toString(), cut = 0;
   for (const r of liveRanges(state, active)) {
-    if (r.kind === 'line' || r.kind === 'link') continue;
+    if (r.kind === 'line' || r.kind === 'link' || r.kind === 'mark') continue;
     const rep = r.kind === 'bullet' ? '•' : r.kind === 'rule' ? '<hr>' : r.kind === 'image' ? `<img ${r.src}>` : '';
     text = text.slice(0, r.from - cut) + rep + text.slice(r.to - cut);
     cut += r.to - r.from - rep.length;
@@ -25,7 +25,7 @@ const shown = (state, active = activeLines(state)) => {
 
 const doc = '# Title\n\nSome **bold**, _it_, ~~gone~~ and `code`.\n\n> quoted\n\n- item\n- [ ] task\n\n---\n\n[site](https://x.org "t") and [[notes/plan|the plan]] and [[other]]\n\n![cat](pics/cat.png)\n\n```\n**not bold**\n```\nend';
 const idle = at(doc);
-assert.equal(shown(idle, new Set()), '# Title'.replace('# ', '') + '\n\nSome bold, it, gone and code.\n\nquoted\n\n• item\n[ ] task\n\n<hr>\n\nsite and the plan and other\n\n<img pics/cat.png>\n\n```\n**not bold**\n```\nend', 'code blocks keep their markup');
+assert.equal(shown(idle, new Set()), '# Title'.replace('# ', '') + '\n\nSome bold, it, gone and code.\n\nquoted\n\n• item\n[ ] task\n\n<hr>\n\nsite and the plan and other\n\n<img pics/cat.png>\n\n\n**not bold**\n\nend', 'code blocks keep their markup; their fence lines hide');
 // the cursor's line shows its raw markdown, the others stay formatted
 const onBold = at(doc, doc.indexOf('bold'));
 const text = shown(onBold);

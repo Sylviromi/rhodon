@@ -88,6 +88,13 @@ fn open_url(app: AppHandle, url: String) -> R<()> {
     app.opener().open_url(target, None::<&str>).map_err(e)
 }
 
+// a calendar reminder as a desktop notification
+// shortcut: shells out to notify-send (libnotify) instead of pulling a D-Bus client into the build; switch to tauri-plugin-notification if a desktop lacks it
+#[tauri::command]
+fn notify(title: String, body: String) -> R<()> {
+    std::process::Command::new("notify-send").args(["-a", "Rhodon", "-i", "rhodon", "--", &title, &body]).spawn().map(|_| ()).map_err(e)
+}
+
 // ---------- self-update from GitHub releases ----------
 // A few times a day the app asks for the latest release; when it is newer, a download button
 // appears in the title bar. Its popup shows the release notes; Update downloads with a progress
@@ -303,6 +310,15 @@ pub fn run() {
     b.setup(|app| {
         let cwd = std::env::current_dir().unwrap_or_default();
         *app.state::<AppState>().launch.lock().unwrap() = arg_path(&std::env::args().collect::<Vec<_>>(), &cwd);
+        // GNOME leaves a frameless window square, so there the page draws rounded corners on a
+        // transparent window; elsewhere (Hyprland, KDE) the compositor rounds or the frame is fine.
+        // RHODON_ROUNDED=0 or 1 overrides, since WebKitGTK repaints transparent windows badly on some compositors.
+        let rounded = std::env::var("RHODON_ROUNDED").map(|v| v == "1")
+            .unwrap_or_else(|_| std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default().to_uppercase().contains("GNOME"));
+        tauri::WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
+            .transparent(rounded)
+            .initialization_script(if rounded { "window.__rhodonRounded = true" } else { "" })
+            .build()?;
         let handle = app.handle().clone();
         let config = app.path().app_config_dir()?;
         let main = app.path().home_dir()?.join("Rhodon");
@@ -316,7 +332,7 @@ pub fn run() {
     .plugin(tauri_plugin_dialog::init())
     .plugin(tauri_plugin_opener::init())
     .manage(AppState::default())
-    .invoke_handler(tauri::generate_handler![call, app_state, system_colors, open_url, read_loose, write_loose, update_check, update_now, update_restart, debug_log])
+    .invoke_handler(tauri::generate_handler![call, app_state, system_colors, open_url, read_loose, write_loose, update_check, update_now, update_restart, debug_log, notify])
     .build(tauri::generate_context!())
     .expect("error building app")
     .run(|app, ev| {

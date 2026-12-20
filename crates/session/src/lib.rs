@@ -313,7 +313,7 @@ impl Session {
                 let dir = self.vault_dir(&arg::<String>(&a, "main")?, &arg::<String>(&a, "name")?)?;
                 to(self.start(Vault::join(&dir, &arg::<String>(&a, "invite")?).map_err(e)?).await?)
             }
-            "note_index" => to(self.with_vault(|v, _| Ok(v.entries().into_iter().map(|(id, path)| json!({ "path": path, "headings": headings(&v.text(&id)) })).collect::<Vec<_>>())).await?),
+            "note_index" => to(self.with_vault(|v, _| Ok(v.entries().into_iter().filter(|(_, p)| !rhodon_core::vault::is_canvas(p)).map(|(id, path)| json!({ "path": path, "headings": headings(&v.text(&id)) })).collect::<Vec<_>>())).await?),
             "list_files" => to(self.with_vault(|v, _| Ok(v.entries().into_iter().map(|(id, path)| json!({ "id": id, "path": path })).collect::<Vec<_>>())).await?),
             "open_doc" => {
                 let id: String = arg(&a, "id")?;

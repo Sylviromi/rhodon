@@ -2,6 +2,7 @@ export const ICON = {
   chev: '<svg class="chev" viewBox="0 0 16 16"><path d="M5.5 3.8v8.4a.6.6 0 0 0 .93.5l6-4.2a.6.6 0 0 0 0-1l-6-4.2a.6.6 0 0 0-.93.5z" fill="currentColor"/></svg>',
   folder: '<svg class="ico" viewBox="0 0 24 24"><path fill="currentColor" d="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/></svg>',
   folderOpen: '<svg class="ico" viewBox="0 0 24 24"><path fill="currentColor" d="M20 6h-8l-2-2H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm0 12H4V8h16v10z"/></svg>',
+  board: '<svg class="ico" viewBox="0 0 24 24"><path fill="currentColor" d="M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z"/></svg>',
   note: '<svg class="ico" viewBox="0 0 24 24"><path fill="currentColor" d="M22.269 19.385H1.731a1.73 1.73 0 0 1-1.73-1.73V6.345a1.73 1.73 0 0 1 1.73-1.73h20.538a1.73 1.73 0 0 1 1.73 1.73v11.31a1.73 1.73 0 0 1-1.73 1.73zm-16.5-3.462v-4.5l2.308 2.885 2.307-2.885v4.5h2.309V8.077h-2.309l-2.307 2.885-2.308-2.885H3.46v7.846zM21.231 12h-2.309V8.077h-2.307V12h-2.308l3.461 4.039z"/></svg>',
 };
 

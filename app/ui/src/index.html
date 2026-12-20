@@ -9,7 +9,7 @@
 <body>
   <header id="titlebar" data-tauri-drag-region>
     <button id="btn-menu" class="icon" title="Notes" aria-label="Notes"><svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z"/></svg></button>
-    <span class="brand" data-tauri-drag-region>Rhodon</span>
+    <span class="brand" data-tauri-drag-region><svg viewBox="80 54 322 428" width="13" height="17" aria-hidden="true"><polygon points="268,58 372,146 256,250" fill="#ffe0ea"/><polygon points="372,146 336,232 256,250" fill="#ffc2d3"/><polygon points="336,232 398,330 256,250" fill="#f07599"/><polygon points="398,330 352,452 256,250" fill="#d4466f"/><polygon points="352,452 222,478 256,250" fill="#a92a52"/><polygon points="222,478 104,440 256,250" fill="#6e1533"/><polygon points="104,440 118,318 256,250" fill="#5c112b"/><polygon points="118,318 84,210 256,250" fill="#8a1e40"/><polygon points="84,210 176,140 256,250" fill="#9c2449"/><polygon points="176,140 268,58 256,250" fill="#e35a82"/></svg>Rhodon</span>
     <span id="title" class="muted">No note open</span>
     <span id="count" class="muted"></span>
     <button id="btn-links" hidden title="Notes that link here"><svg viewBox="0 0 24 24" width="15" height="15"><path fill="currentColor" d="M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z"/></svg><span></span></button>
@@ -36,6 +36,7 @@
       </div>
       <div id="tree"></div>
       <div id="results" hidden></div>
+      <div id="mini-cal"></div>
       <div class="side-bottom">
         <button id="btn-vaults" title="Vaults" aria-label="Vaults"><svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M2 20h20v-4H2v4zm2-3h2v2H4v-2zM2 4v4h20V4H2zm4 3H4V5h2v2zm-4 7h20v-4H2v4zm2-3h2v2H4v-2z"/></svg></button>
         <button id="btn-invite" title="Invite" aria-label="Invite"><svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M15 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm-9-2V7H4v3H1v2h3v3h2v-3h3v-2H6zm9 4c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg></button>
