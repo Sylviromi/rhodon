@@ -183,11 +183,13 @@ body:not(.loose) #btn-to-vaults { display:none; }
 #preview li > :is(ul, ol) { padding-left:.55em; }
 #preview ul { list-style:none; }
 #preview ul > li::before { content:"•"; display:inline-block; width:1ch; text-align:center; margin-right:.28em; color:var(--muted); }
-#preview ul > li:has(> .cm-task-box)::before { content:none; }
+#preview ul > li:has(> .cm-task-box, > p:first-child > .cm-task-box)::before { content:none; }
+/* items split by blank lines wrap their text in a <p>; keep it on the marker's line */
+#preview li > p:first-child { display:inline; }
 #preview ol { list-style:none; }
 #preview ol > li::before { content:counter(list-item) ". "; }
 #preview hr { border:0; height:1px; background:var(--line); }
-#preview li:has(> .cm-task-box:checked) { color:var(--muted); text-decoration:line-through; }
+#preview li:has(> .cm-task-box:checked, > p:first-child > .cm-task-box:checked) { color:var(--muted); text-decoration:line-through; }
 #preview a { color:var(--accent); cursor:pointer; }
 #preview code { color:var(--code-fg); background:var(--code-bg); border-radius:3px; padding:0 4px; font-family:ui-monospace, monospace; }
 #preview pre { background:var(--panel); padding:12px; font:15px/1.7 ui-monospace, "JetBrains Mono", monospace; border-radius:6px; overflow:auto; }
@@ -450,7 +452,8 @@ body.embedded #preview { padding-bottom:24px; }
 body.mobile .tg-top, body.mobile .tg-body { grid-template-columns:38px repeat(var(--n), minmax(0, 1fr)); }
 body.mobile .tg-ev { padding:1px 3px; font-size:10.5px; }
 .cal-form .set-row[hidden] { display:none; }
-.cal-form .set-row input[type=time] { width:100px; }
+.cal-form .set-row .ce-clock { width:70px; text-align:center; }
+.cal-form .ce-clock.bad { border-color:var(--err); }
 .cal-sws { display:flex; gap:6px; }
 .cal-sw { width:22px; height:22px; padding:0; border-radius:50%; border:2px solid var(--line); background:var(--panel); }
 .cal-sw.on { border-color:var(--fg); }

@@ -72,7 +72,7 @@ export function mountBoard(el, ydoc, ui) {
   const nodes = ydoc.getMap('nodes'), edges = ydoc.getMap('edges');
   const undo = new Y.UndoManager([nodes, edges], { captureTimeout: 0 });
   let view = { x: 40, y: 40, z: 1, ...JSON.parse(localStorage.getItem(ui.key) || '{}') };
-  let tool = 'select', color = '', editing = null, frame;
+  let tool = 'select', color = '', editing = null, frame, viewSave;
   const sel = new Set();
   const snippets = new Map();
   el.innerHTML = `<div class="bd"><div class="bd-bar">
@@ -94,7 +94,8 @@ export function mountBoard(el, ydoc, ui) {
     pane.style.backgroundSize = `${GRID * view.z}px ${GRID * view.z}px`;
     pane.style.backgroundPosition = `${view.x}px ${view.y}px`;
     q('.bd-zoom').textContent = `${Math.round(view.z * 100)}%`;
-    localStorage.setItem(ui.key, JSON.stringify(view));
+    // saved once the view settles, not on every pointer move
+    clearTimeout(viewSave); viewSave = setTimeout(() => localStorage.setItem(ui.key, JSON.stringify(view)), 300);
   };
   const all = () => [...nodes.entries()].map(([id, m]) => ({ id, ...m.toJSON() }));
   function nodeHtml(n) {
@@ -189,6 +190,8 @@ export function mountBoard(el, ydoc, ui) {
     if (SHAPES.includes(tool)) { gesture = { kind: tool, from: p }; return; }
     // the text tool stays on: a click on the board starts a block, a click on a block edits it
     if (tool === 'text' && (!id || nodes.get(id)?.get('type') === 'text')) {
+      // without this the mouse's default focus change blurs the new, empty block and deletes it
+      e.preventDefault();
       const nid = id || add({ type: 'text', text: '', x: snap(p.x), y: snap(p.y), width: 240, height: 80, ...(color && { color }) });
       select([nid]); draw(); editText(nid); return;
     }
@@ -404,6 +407,6 @@ export function mountBoard(el, ydoc, ui) {
   ydoc.on('update', schedule);
   setTool('select'); applyView(); draw();
   return {
-    destroy() { cancelAnimationFrame(frame); ydoc.off('update', schedule); document.removeEventListener('keydown', onKey); undo.destroy(); el.innerHTML = ''; },
+    destroy() { cancelAnimationFrame(frame); clearTimeout(viewSave); localStorage.setItem(ui.key, JSON.stringify(view)); ydoc.off('update', schedule); document.removeEventListener('keydown', onKey); undo.destroy(); el.innerHTML = ''; },
   };
 }

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import * as Y from 'yjs';
 import { easter, holidayName } from '../src/holidays.js';
-import { parseScript, planScript, addEvents, repeatDates, layoutDay, hhmm, mins, byDate, birthdayIn, reminders } from '../src/calendar.js';
+import { parseScript, planScript, addEvents, repeatDates, layoutDay, hhmm, mins, clock, byDate, birthdayIn, reminders } from '../src/calendar.js';
 
 // Easter across years, including the earliest and latest possible dates
 for (const [y, d] of [[2024, '2024-03-31'], [2025, '2025-04-20'], [2026, '2026-04-05'], [2027, '2027-03-28'], [2038, '2038-04-25'], [2285, '2285-03-22']]) assert.equal(easter(y), d, `Easter ${y}`);
@@ -117,3 +117,6 @@ assert.equal(new Set(due.map((x) => x.key)).size, 3, 'keys tell occurrences apar
 assert.deepEqual(reminders(rev, local('2026-12-22', '15:31'), local('2026-12-22', '23:00')), [], 'outside the window');
 
 console.log('calendar tests passed');
+
+// typed times become 24-hour HH:MM
+for (const [i, o] of [['9', '09:00'], ['930', '09:30'], ['0930', '09:30'], ['9:30', '09:30'], ['21.15', '21:15'], ['23:59', '23:59'], ['24:00', ''], ['9:60', ''], ['9pm', ''], ['', '']]) assert.equal(clock(i), o, i);

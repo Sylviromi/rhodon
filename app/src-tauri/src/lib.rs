@@ -89,6 +89,16 @@ fn open_url(app: AppHandle, url: String) -> R<()> {
 }
 
 // a calendar reminder as a desktop notification
+/// The clipboard's text, for Paste in the app's own right-click menu (WebKit will not hand it to the page).
+/// A sync command, so it runs on the GTK main thread.
+#[tauri::command]
+fn clipboard_text() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    return gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD).wait_for_text().map(|s| s.to_string());
+    #[cfg(not(target_os = "linux"))]
+    None
+}
+
 // shortcut: shells out to notify-send (libnotify) instead of pulling a D-Bus client into the build; switch to tauri-plugin-notification if a desktop lacks it
 #[tauri::command]
 fn notify(title: String, body: String) -> R<()> {
@@ -287,13 +297,30 @@ fn eval_hook(app: &tauri::App) {
 #[tauri::command]
 fn debug_log(_msg: String) {}
 
-pub fn run() {
-    // WebKitGTK's DMA-BUF renderer stops painting after scrolling Settings on Hyprland (Intel + NVIDIA);
-    // still overridable from the environment
-    #[cfg(target_os = "linux")]
-    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+/// WebKitGTK's DMA-BUF renderer on the NVIDIA driver stopped painting after scrolling Settings on
+/// Hyprland (Intel + NVIDIA laptop). Turning it off copies every frame through the CPU: a 60-card
+/// whiteboard panned at 4 fps. So a laptop with another GPU renders on that one through Mesa (59 fps),
+/// and only NVIDIA-only machines lose DMA-BUF. Either env var set by hand wins.
+#[cfg(target_os = "linux")]
+fn pick_gpu() {
+    const MESA: &str = "/usr/share/glvnd/egl_vendor.d/50_mesa.json";
+    let set = |k: &str| std::env::var_os(k).is_some();
+    if !Path::new("/proc/driver/nvidia").exists() || set("WEBKIT_DISABLE_DMABUF_RENDERER") || set("__EGL_VENDOR_LIBRARY_FILENAMES") {
+        return;
+    }
+    let other_gpu = std::fs::read_dir("/sys/class/drm").into_iter().flatten().flatten()
+        .filter_map(|e| std::fs::read_to_string(e.path().join("device/vendor")).ok())
+        .any(|v| v.trim() != "0x10de");
+    if other_gpu && Path::new(MESA).exists() {
+        std::env::set_var("__EGL_VENDOR_LIBRARY_FILENAMES", MESA);
+    } else {
         std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
     }
+}
+
+pub fn run() {
+    #[cfg(target_os = "linux")]
+    pick_gpu();
     let b = tauri::Builder::default();
     // release only, so a dev build can run next to the installed app
     #[cfg(not(debug_assertions))]
@@ -323,7 +350,7 @@ pub fn run() {
     .plugin(tauri_plugin_dialog::init())
     .plugin(tauri_plugin_opener::init())
     .manage(AppState::default())
-    .invoke_handler(tauri::generate_handler![call, app_state, system_colors, open_url, read_loose, write_loose, update_check, update_now, update_restart, debug_log, notify])
+    .invoke_handler(tauri::generate_handler![call, app_state, system_colors, open_url, read_loose, write_loose, update_check, update_now, update_restart, debug_log, notify, clipboard_text])
     .build(tauri::generate_context!())
     .expect("error building app")
     .run(|app, ev| {

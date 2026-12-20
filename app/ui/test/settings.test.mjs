@@ -13,11 +13,11 @@ assert.equal(countWords('hello').chars, 5);
 
 const store = new Map();
 const fake = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
-assert.deepEqual(loadSettings(fake), { words: true, spellcheck: true, scale: 'normal', theme: 'system', avatar: 'raccoon' }, 'defaults');
+assert.deepEqual(loadSettings(fake), { words: true, spellcheck: true, scale: 'normal', theme: 'system', avatar: 'raccoon', autoUpdate: false }, 'defaults');
 saveSettings({ words: false, spellcheck: false, scale: 'large', theme: 'dark' }, fake);
-assert.deepEqual(loadSettings(fake), { words: false, spellcheck: false, scale: 'large', theme: 'dark', avatar: 'raccoon' }, 'round trip');
+assert.deepEqual(loadSettings(fake), { words: false, spellcheck: false, scale: 'large', theme: 'dark', avatar: 'raccoon', autoUpdate: false }, 'round trip');
 store.set('settings', 'not json');
-assert.deepEqual(loadSettings(fake), { words: true, spellcheck: true, scale: 'normal', theme: 'system', avatar: 'raccoon' }, 'bad json falls back');
+assert.deepEqual(loadSettings(fake), { words: true, spellcheck: true, scale: 'normal', theme: 'system', avatar: 'raccoon', autoUpdate: false }, 'bad json falls back');
 
 assert.deepEqual(spellcheckAttrs(true), { spellcheck: 'true' });
 assert.deepEqual(spellcheckAttrs(false), { spellcheck: 'false' });

@@ -71,7 +71,7 @@ function showIpcError({ cmd, error, message, suppressed }) {
 }
 const reporter = createReporter(showIpcError);
 // the desktop window handles these itself; every vault command goes through `call` (rhodon-session)
-const PLATFORM = new Set(['app_state', 'system_colors', 'open_url', 'read_loose', 'write_loose', 'update_check', 'update_now', 'update_restart', 'debug_log', 'notify', 'notify_schedule']);
+const PLATFORM = new Set(['app_state', 'system_colors', 'open_url', 'read_loose', 'write_loose', 'update_check', 'update_now', 'update_restart', 'debug_log', 'notify', 'notify_schedule', 'clipboard_text']);
 const backend = (cmd, args) => (PLATFORM.has(cmd) ? T.core.invoke(cmd, args) : T.core.invoke('call', { cmd, args: args ?? {} }));
 const inv = createInvoker(backend, reporter);
 // Fire-and-forget calls: the failure is already reported, don't leak a rejection.
@@ -101,7 +101,8 @@ $('win-close').onclick = async () => {
   try { await cur?.save?.(); } catch (e) { $('title').textContent = 'Not saved: ' + e; return; }
   winCall('close')();
 };
-$('titlebar').ondblclick = (e) => { if (!e.target.closest('button')) winCall('toggleMaximize')(); };
+// Tauri already toggles on a double-click right on a drag region; doing it again here undid it
+$('titlebar').ondblclick = (e) => { if (!e.target.closest('button') && !e.target.hasAttribute('data-tauri-drag-region')) winCall('toggleMaximize')(); };
 for (const el of document.querySelectorAll('.rz')) {
   el.addEventListener('mousedown', (e) => {
     e.preventDefault();
@@ -379,9 +380,10 @@ function ctxMenu(e, target) {
   e.preventDefault(); e.stopPropagation();
   const dir = target.dir ?? '';
   const items = [];
-  if (target.dir !== undefined || !target.file) items.push(['New note here', () => newFile(dir)], ['New whiteboard here', () => newFile(dir, '.canvas')], ['New folder here', () => newFolder(dir)]);
+  if (target.dir !== undefined || !(target.file || target.items)) items.push(['New note here', () => newFile(dir)], ['New whiteboard here', () => newFile(dir, '.canvas')], ['New folder here', () => newFolder(dir)]);
   if (target.dir !== undefined) items.push(['Rename / move', () => renameDir(dir)], ['Delete folder', () => deleteDir(dir)]);
   if (target.file) items.push(['Rename / move', () => renameFile(target.file)], ['Version history', () => showHistory(target.file)], ['Delete', () => deleteFile(target.file)]);
+  if (target.items) items.push(...target.items);
   const m = $('ctx'); m.innerHTML = '';
   for (const [label, fn] of items) {
     const it = document.createElement('div'); it.className = 'ctx-item'; it.textContent = label;
@@ -524,7 +526,8 @@ marked.use({
   breaks: true,
   // blank source lines become blank lines in the preview, so blocks sit where they do in the editor;
   // a gap holds the newlines between two blocks, less the one that ends the first block's last line
-  hooks: { processAllTokens: (tokens) => { tokens.forEach((t, i) => { if (t.type === 'space') t.blank = (t.raw.match(/\n/g) || []).length - (i && !tokens[i - 1].raw.endsWith('\n') ? 1 : 0); }); return tokens; } },
+  // the editor takes "- []" as an open task too; markdown needs "- [ ]"
+  hooks: { preprocess: (md) => md.replace(/^((?:[ \t]*>[ \t]?)*[ \t]*(?:[-*+]|\d+[.)])[ \t]+)\[\](?=[ \t]|$)/gm, '$1[ ]'), processAllTokens: (tokens) => { tokens.forEach((t, i) => { if (t.type === 'space') t.blank = (t.raw.match(/\n/g) || []).length - (i && !tokens[i - 1].raw.endsWith('\n') ? 1 : 0); }); return tokens; } },
   renderer: { space: ({ blank }) => '<div class="blank"></div>'.repeat(Math.max(0, blank || 0)), html: ({ text }) => esc(text), checkbox: ({ checked }) => `<input type="checkbox" class="cm-task-box"${checked ? ' checked' : ''}>` },
   extensions: [
     {
@@ -698,6 +701,39 @@ const FORMAT = {
   // vault notes undo through Yjs, loose files through CodeMirror's history
   undo: (v) => (cur?.id ? yRun('Mod-z') : undo)(v), redo: (v) => (cur?.id ? yRun('Mod-y') : redo)(v),
 };
+
+// The app's own right-click menu everywhere on the desktop, never the browser's: the editor gets
+// clipboard and formatting, text fields the clipboard, other selected text Copy. The phone keeps its own.
+const pasteText = () => backend('clipboard_text').then((t) => t ?? '');
+function editorMenu(v) {
+  const { from, to, empty } = v.state.selection.main;
+  const run = (cmd) => () => { v.focus(); FORMAT[cmd](v); };
+  return [
+    ...(empty ? [] : [['Cut', () => navigator.clipboard.writeText(v.state.sliceDoc(from, to)).then(() => v.dispatch(v.state.replaceSelection('')))], ['Copy', () => navigator.clipboard.writeText(v.state.sliceDoc(from, to))]]),
+    ['Paste', () => pasteText().then((t) => { v.focus(); if (t) v.dispatch(v.state.replaceSelection(t)); })],
+    ['Bold', run('bold')], ['Italic', run('italic')], ['Strikethrough', run('strike')], ['Code', run('code')], ['Link to note', run('link')],
+    ['Heading', run('heading')], ['Bullet list', run('bullet')], ['Numbered list', run('numbered')], ['Task (Ctrl+Enter)', run('task')], ['Quote', run('quote')],
+  ];
+}
+function fieldMenu(f) {
+  const { selectionStart: s, selectionEnd: en } = f, picked = f.value.slice(s, en);
+  const put = (t) => { f.focus(); f.setRangeText(t, s, en, 'end'); f.dispatchEvent(new Event('input', { bubbles: true })); };
+  return [
+    ...(picked && !f.readOnly ? [['Cut', () => navigator.clipboard.writeText(picked).then(() => put(''))]] : []),
+    ...(picked ? [['Copy', () => navigator.clipboard.writeText(picked)]] : []),
+    ...(f.readOnly || f.disabled ? [] : [['Paste', () => pasteText().then(put)]]),
+  ];
+}
+document.addEventListener('contextmenu', (e) => {
+  if (mobile) return;
+  e.preventDefault();
+  const field = e.target.closest('input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea');
+  const picked = String(window.getSelection() || '');
+  const items = cur?.view && e.target.closest('.cm-content') ? editorMenu(cur.view)
+    : field && field.selectionStart !== null ? fieldMenu(field)
+    : picked ? [['Copy', () => navigator.clipboard.writeText(picked)]] : [];
+  if (items.length) ctxMenu(e, { items });
+});
 
 // a .md file outside any vault, opened from the file manager: plain local file, no sync
 async function showLoose(path) {
@@ -1044,7 +1080,7 @@ $('btn-vaults').onclick = guard(async () => {
     <div class="set-sec">Notes</div>
     <div class="set-group"><div class="set-row pick desktop-only" id="v-import">${INTO}<span><b>Import notes from folder</b><small>Add every .md file under a folder</small></span></div><div class="set-row pick desktop-only" id="v-export">${OUT}<span><b>Export notes to folder</b><small>Write the vault as plain markdown files</small></span></div><div class="set-row pick" id="v-trash">${BIN}<span><b>Trash</b><small>Deleted notes kept on this device</small></span></div></div>
     <div class="set-sec desktop-only">Backups</div>
-    <div class="set-group desktop-only"><div class="set-row" id="v-backup"><span><b>Daily copy</b><small id="v-backup-dir">${backup.dir ? `${esc(backup.dir)}${backup.last ? `, last ${esc(backup.last)}` : ''}` : 'Off. Once a day, write every note as plain markdown into a dated folder.'}</small></span>${backup.dir ? '<button id="v-backup-off">Turn off</button>' : ''}<button id="v-backup-pick">${backup.dir ? 'Change' : 'Choose folder'}</button></div></div>`, (close) => {
+    <div class="set-group desktop-only"><div class="set-row" id="v-backup"><span><b>Daily copy</b><small id="v-backup-dir">${backup.dir ? `${esc(backup.dir)}${backup.last ? `, last ${esc(backup.last)}` : ''}` : 'Off. Once a day, write every note and the calendar into a dated folder.'}</small></span>${backup.dir ? '<button id="v-backup-off">Turn off</button>' : ''}<button id="v-backup-pick">${backup.dir ? 'Change' : 'Choose folder'}</button></div></div>`, (close) => {
     document.querySelectorAll('.set-row.pick[data-i]').forEach((b) => b.onclick = async () => {
       const v = vs[b.dataset.i];
       if (v.missing) { toast('This vault folder is missing. Move it back, or open another vault.', { error: true }); return; }
@@ -1057,6 +1093,8 @@ $('btn-vaults').onclick = guard(async () => {
       if (!d) return;
       const r = await inv('import_folder', { path: d });
       await refreshFiles();
+      // the import may have merged a calendar.json into the calendar doc
+      Y.applyUpdate(calDoc, fromB64(await inv('open_doc', { id: CALENDAR_ID })), 'remote');
       const folders = r.folders ? ` and ${r.folders} folder${r.folders === 1 ? '' : 's'}` : '';
       toast(`Imported ${r.imported} note${r.imported === 1 ? '' : 's'}${folders}${r.skipped ? `, skipped ${r.skipped}` : ''}.`);
     });
@@ -1115,7 +1153,7 @@ $('btn-settings').onclick = guard(async () => {
     <div class="set-sec">Privacy</div>
     <div class="set-group">${toggle('s-lock', 'App lock', 'Ask for a PIN when Rhodon opens or comes back after a minute away', lk.enabled)}<div class="set-row" id="s-pin-row"${lk.enabled ? '' : ' hidden'}><span><b>PIN</b><small>Choose a new PIN</small></span><button id="s-pin">Change</button></div>${lk.canBiometric ? `<div id="s-bio-row"${lk.enabled ? '' : ' hidden'}>${toggle('s-bio', 'Fingerprint', 'Unlock with your fingerprint instead of the PIN', lk.biometric)}</div>` : ''}</div>
     <div class="set-sec">Updates</div>
-    <div class="set-group"><div class="set-row"><span><b>Version</b><small id="s-upd">Checking for updates...</small></span><button id="s-upd-go" disabled>Check</button></div></div>
+    <div class="set-group"><div class="set-row"><span><b>Version</b><small id="s-upd">Checking for updates...</small></span><button id="s-upd-go" disabled>Check</button></div><div class="desktop-only">${toggle('s-auto', 'Download automatically', 'Install new versions in the background; they start on the next restart', settings.autoUpdate)}</div></div>
     <div class="set-sec">Vault</div>
     <div class="set-group"><div class="set-row desktop-only"><span><b>Location</b><small class="mono">${esc(info.vault?.path || '')}</small></span></div><div class="set-row"><span><b>Id</b><small class="mono">${esc(info.vault?.id || '')}</small></span></div></div>
   </div><div class="set-right">
@@ -1168,6 +1206,7 @@ $('btn-settings').onclick = guard(async () => {
       $('s-upd-go').disabled = false;
     };
     checkNow();
+    $('s-auto').onchange = () => { settings.autoUpdate = $('s-auto').checked; saveSettings(settings); if (settings.autoUpdate) checkUpdate(); };
     $('tp-done').onclick = () => document.querySelector('.set-split').classList.add('no-themes');
     $('s-cur').onclick = () => { const h = document.querySelector('.set-split').classList.toggle('no-themes'); if (!h) $('tp-q').focus(); };
     $('tp-q').oninput = () => { query = $('tp-q').value.trim(); draw(); };
@@ -1247,15 +1286,33 @@ document.addEventListener('visibilitychange', () => {
 
 // ---------- updates ----------
 // A few times a day the app asks GitHub for the latest release; when it is newer, the title bar
-// shows a download button. Its popup has the release notes, then a progress bar, then the restart.
+// shows a download button. With "Download automatically" on, it installs in the background and
+// says so; the button then offers the restart. The popup has the release notes, the progress bar
+// while it downloads, then the restart.
 let update = null; // { current, release }
+let installing = null; // { tag, done, ok }: the release being or already swapped in
 const UPDATE_EVERY = 6 * 3600 * 1000;
 async function checkUpdate() {
   // raw invoke: being offline is not an error worth reporting here; Settings shows it
   const r = await backend('update_check').catch(() => null);
   if (r) update = r;
   $('btn-update').hidden = !update?.release;
+  const rel = update?.release;
+  if (settings.autoUpdate && rel && (!installing || (installing.ok && installing.tag !== rel.tag))) {
+    install(rel).then(() => toast(`Rhodon ${rel.tag} is downloaded and starts on the next restart.`, { action: ['Restart now', showUpdate] }), () => {});
+  }
   return r;
+}
+// one download at a time; a failed one is dropped so the popup's Update button can try again
+function install(release) {
+  const job = { tag: release.tag, ok: false };
+  job.done = backend('update_now', { release }).then(() => {
+    job.ok = true;
+    $('btn-update').title = `${release.tag} is installed, restart to use it`;
+    $('btn-update').querySelector('span').textContent = 'Restart';
+  }, (e) => { if (installing === job) installing = null; throw e; });
+  installing = job;
+  return job.done;
 }
 // release notes: "- item" lines as bullets, "## heading" lines as small captions
 const notesHtml = (text) => {
@@ -1286,11 +1343,17 @@ function showUpdate() {
         $('u-fill').style.width = `${(100 * have) / total}%`;
         $('u-size').textContent = `${mb(have)} / ${mb(total)} MB, ${Math.round((100 * have) / total)}%`;
       });
-      // raw invoke: the failure shows in this popup, not in a toast
-      try { await backend('update_now', { release: r }); } catch (e) { off(); offered(String(e)); return; }
+      // the failure shows in this popup, not in a toast
+      let err = null;
+      try { await (installing?.tag === r.tag ? installing.done : install(r)); } catch (e) { err = String(e); }
       off();
+      // the popup may have been closed while the download ran
+      if (!$('u-title')) return;
+      if (err) offered(err); else installed();
+    };
+    const installed = () => {
       $('u-title').textContent = `${r.tag} is installed`;
-      $('u-body').innerHTML = '<p class="muted">Restart Rhodon to switch to it.</p>';
+      $('u-body').innerHTML = `<div class="u-notes">${notesHtml(r.notes)}</div><p class="muted">Restart Rhodon to switch to it.</p>`;
       $('u-actions').innerHTML = '<button id="u-later">Later</button><button id="u-restart" class="primary">Restart now</button>';
       $('u-later').onclick = close;
       $('u-restart').onclick = async () => {
@@ -1299,7 +1362,9 @@ function showUpdate() {
         backend('update_restart').catch((e) => toast(String(e), { error: true }));
       };
     };
-    offered();
+    if (installing?.tag !== r.tag) offered();
+    else if (installing.ok) installed();
+    else go();
   });
 }
 $('btn-update').onclick = showUpdate;

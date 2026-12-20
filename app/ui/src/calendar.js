@@ -174,6 +174,11 @@ export const byDate = (events, days) => {
 };
 const HOUR = 48; // px per hour in the week and day views
 export const mins = (t) => +t.slice(0, 2) * 60 + +t.slice(3, 5);
+/** A typed time ('9', '930', '9:30', '21.15') as 24-hour HH:MM, or '' when it is not one. */
+export const clock = (s) => {
+  const m = s.trim().match(/^(\d{1,2})(?:[:.h]?(\d{2}))?$/);
+  return m && +m[1] < 24 && +(m[2] || 0) < 60 ? hhmm(+m[1] * 60 + +(m[2] || 0)) : '';
+};
 export const hhmm = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 const timed = (e) => !e.allDay && !!e.start;
 const monday = (d) => addDays(d, -((toDate(d).getUTCDay() + 6) % 7));
@@ -366,7 +371,7 @@ export function mountCalendar(el, ydoc, ui) {
       <label class="set-row"><span><b>Category</b></span><select id="ce-kind"><option value="">Event</option><option value="birthday"${e.kind === 'birthday' ? ' selected' : ''}>Birthday</option></select></label>
       <label class="set-row"><span><b>Date</b><small class="ce-bday" hidden>Shown on this day every year</small></span><input id="ce-date" type="date" value="${esc(e.date)}"></label>
       <label class="set-row ce-event"><span><b>All day</b></span><input id="ce-all" type="checkbox" class="switch" ${e.allDay ? 'checked' : ''}></label>
-      <div class="set-row" id="ce-times"${e.allDay ? ' hidden' : ''}><span><b>Time</b></span><input id="ce-start" type="time" value="${esc(e.start || '')}"><input id="ce-end" type="time" value="${esc(e.end || '')}"></div>
+      <div class="set-row" id="ce-times"${e.allDay ? ' hidden' : ''}><span><b>Time</b></span><input id="ce-start" class="ce-clock" inputmode="numeric" placeholder="09:00" maxlength="5" value="${esc(e.start || '')}"><input id="ce-end" class="ce-clock" inputmode="numeric" placeholder="10:00" maxlength="5" value="${esc(e.end || '')}"></div>
       <label class="set-row ce-event"><span><b>Main event</b><small>Shown first and bold on its day</small></span><input id="ce-main" type="checkbox" class="switch" ${e.main ? 'checked' : ''}></label>
       <div class="set-row"><span><b>Color</b></span><div class="cal-sws">${['', ...COLORS].map(swatch).join('')}</div></div>
       <label class="set-row"><span><b>Tag</b></span><input id="ce-tag" value="${esc(e.tag || '')}"></label>
@@ -391,15 +396,19 @@ export function mountCalendar(el, ydoc, ui) {
       };
       if ($('ce-rep')) $('ce-rep').onchange = () => document.querySelectorAll('.ce-rep-opt').forEach((x) => { x.hidden = !$('ce-rep').value; });
       $('ce-kind').onchange();
-      $('ce-title').focus();
+      document.querySelectorAll('.ce-clock').forEach((x) => (x.onchange = () => { x.value = clock(x.value) || x.value; x.classList.toggle('bad', !!x.value.trim() && !clock(x.value)); }));
+      // on the phone the keyboard opening during the sheet's fade-in stutters; it opens on the first tap instead
+      if (!document.body.classList.contains('mobile')) $('ce-title').focus();
       const save = () => {
         const title = $('ce-title').value.trim();
         if (!title) { $('ce-title').focus(); return; }
         if (!$('ce-date').value) { $('ce-date').focus(); return; }
+        const bad = [...document.querySelectorAll('.ce-clock')].find((x) => x.value.trim() && !clock(x.value));
+        if (bad && !$('ce-times').hidden) { ui.toast('Use 24-hour time, like 09:30 or 21:00', { error: true }); bad.focus(); return; }
         const path = $('ce-note').value.trim();
         const linked = path && files.find((f) => f.path === path || f.path === path + '.md');
         const kind = $('ce-kind').value, allDay = !!kind || $('ce-all').checked;
-        const fields = { title, date: $('ce-date').value, kind, allDay, main: !kind && $('ce-main').checked, start: !allDay && $('ce-start').value, end: !allDay && $('ce-end').value, color, tag: $('ce-tag').value.trim(), noteId: linked?.id, remind: $('ce-remind').value === '' ? undefined : +$('ce-remind').value };
+        const fields = { title, date: $('ce-date').value, kind, allDay, main: !kind && $('ce-main').checked, start: !allDay && clock($('ce-start').value), end: !allDay && clock($('ce-end').value), color, tag: $('ce-tag').value.trim(), noteId: linked?.id, remind: $('ce-remind').value === '' ? undefined : +$('ce-remind').value };
         const every = $('ce-rep')?.value;
         const dates = every ? repeatDates(fields.date, $('ce-until').value, every, $('ce-skip').checked, region()) : [fields.date];
         if (!dates) { ui.toast('Until must be after the date and within ten years', { error: true }); $('ce-until').focus(); return; }

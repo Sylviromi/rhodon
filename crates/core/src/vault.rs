@@ -135,6 +135,10 @@ pub struct Trashed {
     pub deleted_at: u64,
 }
 
+/// The calendar's fixed doc id (not a note in the manifest) and its file in exports and backups.
+const CALENDAR: &str = "calendar";
+const CALENDAR_FILE: &str = "calendar.json";
+
 #[derive(Serialize)]
 pub struct ExportReport {
     pub notes: usize,
@@ -791,7 +795,64 @@ impl Vault {
                 write_atomic(&target.join(&path), &bytes)?;
             }
         }
+        if let Some(json) = self.calendar_json() {
+            write_atomic(&target.join(CALENDAR_FILE), json.as_bytes())?;
+        }
         Ok(report)
+    }
+
+    /// The calendar doc as JSON ({events, settings, script}), or None while it is empty.
+    fn calendar_json(&mut self) -> Option<String> {
+        let d = self.doc(CALENDAR);
+        let (events, settings, script) = (d.get_or_insert_map("events"), d.get_or_insert_map("settings"), d.get_or_insert_text("script"));
+        let txn = d.transact();
+        let script = script.get_string(&txn);
+        if events.len(&txn) == 0 && script.is_empty() {
+            return None;
+        }
+        let all: HashMap<String, Any> = [("events".to_string(), events.to_json(&txn)), ("settings".to_string(), settings.to_json(&txn)), ("script".to_string(), Any::from(script))].into_iter().collect();
+        let mut out = String::new();
+        sorted_json(&Any::from(all), &mut out);
+        Some(out)
+    }
+
+    /// Merge an exported calendar.json back in: events and settings this vault lacks, and the script if ours is empty.
+    /// Returns how many things it added.
+    fn merge_calendar(&mut self, json: &str) -> Result<usize> {
+        let Any::Map(top) = Any::from_json(json)? else { bail!("not a calendar") };
+        let d = self.doc(CALENDAR);
+        let (events, settings, script) = (d.get_or_insert_map("events"), d.get_or_insert_map("settings"), d.get_or_insert_text("script"));
+        let mut txn = d.transact_mut();
+        let mut added = 0;
+        if let Some(Any::Map(all)) = top.get("events") {
+            for (k, ev) in all.iter() {
+                if events.get(&txn, k).is_some() {
+                    continue;
+                }
+                match ev {
+                    Any::Map(f) => { events.insert(&mut txn, k.as_str(), f.as_ref().clone().into_iter().collect::<MapPrelim>()); }
+                    other => { events.insert(&mut txn, k.as_str(), other.clone()); }
+                }
+                added += 1;
+            }
+        }
+        if let Some(Any::Map(all)) = top.get("settings") {
+            for (k, v) in all.iter() {
+                if settings.get(&txn, k).is_none() {
+                    settings.insert(&mut txn, k.as_str(), v.clone());
+                    added += 1;
+                }
+            }
+        }
+        if let Some(Any::String(s)) = top.get("script") {
+            if script.len(&txn) == 0 && !s.is_empty() {
+                script.insert(&mut txn, 0, s);
+                added += 1;
+            }
+        }
+        drop(txn);
+        self.dirty.insert(CALENDAR.to_string());
+        Ok(added)
     }
 
     /// Add every markdown file and folder from `src`, keeping relative paths.
@@ -837,7 +898,11 @@ impl Vault {
                 Err(_) => report.skipped += 1,
             }
         }
-        if report.imported > 0 || report.folders > 0 {
+        let calendar = match std::fs::read_to_string(root.join(CALENDAR_FILE)) {
+            Ok(json) => self.merge_calendar(&json)?,
+            Err(_) => 0,
+        };
+        if report.imported > 0 || report.folders > 0 || calendar > 0 {
             self.flush()?;
         }
         Ok(report)
@@ -1668,6 +1733,13 @@ mod tests {
             v.flush().unwrap();
         }
         assert!(a.entries().is_empty(), "the calendar is not a note");
+        // export and daily backups carry it as calendar.json, and import merges it back
+        a.export_markdown(&base.join("out")).unwrap();
+        let mut c = Vault::create(&base.join("c"), None, None).unwrap();
+        add(&mut c, "e3", "Exam");
+        c.import_markdown(&base.join("out")).unwrap();
+        let d = c.doc("calendar");
+        assert_eq!(d.get_or_insert_map("events").len(&d.transact()), 3);
         std::fs::remove_dir_all(&base).ok();
     }
 
