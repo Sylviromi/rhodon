@@ -5,6 +5,14 @@ publishes the section for a tag as its release notes, and the in-app update
 popup shows it: write a `## vX.Y.Z` section before tagging (CI refuses tags
 without one). Keep it to what users notice, one line each.
 
+## v0.5.0
+
+- Whiteboards: draw arrows, rectangles and ellipses (A, R, O) instead of freehand lines; shapes move, resize, take colours and link like cards
+- Whiteboards: join two things by dragging from the dots on a border; the arrow follows the pointer and snaps to the side it will join
+- Whiteboards: drag a note from the sidebar or an image file onto a board
+- Whiteboards: the text tool stays on; click anywhere to add another block
+- The small calendar stays in the sidebar while the full calendar is open
+
 ## v0.4.0
 
 - Calendar: month, week and day views; events with times, colours, tags and linked notes; drag an event to move it or its edge to change its length
