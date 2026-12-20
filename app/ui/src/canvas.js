@@ -43,17 +43,11 @@ export function arrowParts(p, t) {
   return { d, mid, head: `${t.x},${t.y} ${q.x - t.dy * 6},${q.y + t.dx * 6} ${q.x + t.dy * 6},${q.y - t.dx * 6}` };
 }
 
-/** A drawn line kept relative to its own box, so moving it only changes x and y. */
-export function strokeNode(points, color, size) {
-  const xs = points.map((p) => p[0]), ys = points.map((p) => p[1]);
-  const x = Math.min(...xs), y = Math.min(...ys);
-  return { type: 'stroke', x, y, width: Math.max(1, Math.max(...xs) - x), height: Math.max(1, Math.max(...ys) - y), points: points.map(([px, py]) => [px - x, py - y]), color, size };
+/** A free arrow from a to b, its ends kept relative to its own box so moving it only changes x and y. */
+export function arrowNode([ax, ay], [bx, by], color) {
+  const x = Math.min(ax, bx), y = Math.min(ay, by);
+  return { type: 'arrow', x, y, width: Math.max(1, Math.abs(bx - ax)), height: Math.max(1, Math.abs(by - ay)), points: [[ax - x, ay - y], [bx - x, by - y]], ...(color && { color }) };
 }
-/** A free arrow from a to b: a two-point stroke with a head at b. */
-export function arrowNode(a, b, color) {
-  return { ...strokeNode([a, b], color, 3), head: true };
-}
-const pathOf = (pts) => pts.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`).join('');
 
 const TOOLS = [
   ['select', 'Select and move (V)', 'M7 2l12 11.2-5.8.5 3.3 7.3-2.2 1-3.2-7.4L7 19z'],
@@ -90,7 +84,7 @@ export function mountBoard(el, ydoc, ui) {
       <span class="bd-gap"></span>
       <button class="icon" data-fit title="Show everything" aria-label="Show everything">${ICO(FIT)}</button>
       <span class="muted bd-zoom"></span>
-    </div><div class="bd-view"><div class="bd-world"><svg class="bd-ink" width="1" height="1"><g class="bd-strokes"></g><g class="bd-edges"></g><g class="bd-rubber" hidden><path/><polygon/></g></svg><div class="bd-nodes"></div></div><div class="bd-marquee" hidden></div></div></div>`;
+    </div><div class="bd-view"><div class="bd-world"><svg class="bd-ink" width="1" height="1"><g class="bd-arrows"></g><g class="bd-edges"></g><g class="bd-rubber" hidden><path/><polygon/></g></svg><div class="bd-nodes"></div></div><div class="bd-marquee" hidden></div></div></div>`;
   const q = (s) => el.querySelector(s);
   const pane = q('.bd-view'), world = q('.bd-world');
 
@@ -115,22 +109,17 @@ export function mountBoard(el, ydoc, ui) {
     const ports = Object.keys(SIDES).map((side) => `<i class="bd-port" data-side="${side}"></i>`).join('');
     return `<div class="${cls}" data-id="${esc(n.id)}" style="${style}"><div class="bd-body">${body}</div>${ports}${sel.has(n.id) && sel.size === 1 ? '<i class="bd-resize"></i>' : ''}</div>`;
   }
-  function strokeSvg(n) {
-    const pts = n.points || [], c = esc(n.color || 'var(--fg)');
-    let d = pathOf(pts), head = '';
-    if (n.head && pts.length > 1) {
-      const [a, b] = [pts[0], pts[pts.length - 1]], len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, ux = (b[0] - a[0]) / len, uy = (b[1] - a[1]) / len;
-      const parts = arrowParts({ x: a[0], y: a[1], dx: ux, dy: uy }, { x: b[0], y: b[1], dx: -ux, dy: -uy });
-      d = parts.d; head = `<polygon points="${parts.head}" style="fill:${c}"/>`;
-    }
-    return `<g class="bd-stroke${sel.has(n.id) ? ' sel' : ''}" data-id="${esc(n.id)}" transform="translate(${n.x} ${n.y})" style="stroke:${c};stroke-width:${n.size || 3}"><path class="bd-hit" d="${d}"/><path d="${d}"/>${head}</g>`;
+  function arrowSvg(n) {
+    const [[ax, ay], [bx, by]] = n.points, c = esc(n.color || 'var(--fg)'), len = Math.hypot(bx - ax, by - ay) || 1, ux = (bx - ax) / len, uy = (by - ay) / len;
+    const { d, head } = arrowParts({ x: ax, y: ay, dx: ux, dy: uy }, { x: bx, y: by, dx: -ux, dy: -uy });
+    return `<g class="bd-arrow${sel.has(n.id) ? ' sel' : ''}" data-id="${esc(n.id)}" transform="translate(${n.x} ${n.y})" style="stroke:${c}"><path class="bd-hit" d="${d}"/><path d="${d}"/><polygon points="${head}" style="fill:${c}"/></g>`;
   }
   function draw() {
     // a redraw would replace the text box being typed in; its blur redraws
     if (editing) return;
     const list = all(), byId = new Map(list.map((n) => [n.id, n]));
-    q('.bd-nodes').innerHTML = list.filter((n) => n.type !== 'stroke').map(nodeHtml).join('');
-    q('.bd-strokes').innerHTML = list.filter((n) => n.type === 'stroke').map(strokeSvg).join('');
+    q('.bd-nodes').innerHTML = list.filter((n) => n.type !== 'arrow').map(nodeHtml).join('');
+    q('.bd-arrows').innerHTML = list.filter((n) => n.type === 'arrow').map(arrowSvg).join('');
     q('.bd-edges').innerHTML = [...edges.entries()].map(([id, m]) => {
       const e = m.toJSON(), a = byId.get(e.from), b = byId.get(e.to);
       if (!a || !b) return '';
@@ -188,7 +177,7 @@ export function mountBoard(el, ydoc, ui) {
     try { pane.setPointerCapture(e.pointerId); } catch {}
     if (pointers.size === 2) { gesture = { kind: 'pinch', ...pinchState() }; return; }
     const p = toWorld(e.clientX, e.clientY);
-    const nodeEl = e.target.closest('.bd-node, .bd-stroke'), id = nodeEl?.dataset.id, edgeId = e.target.closest('[data-edge]')?.dataset.edge;
+    const nodeEl = e.target.closest('.bd-node, .bd-arrow'), id = nodeEl?.dataset.id, edgeId = e.target.closest('[data-edge]')?.dataset.edge;
     // a dot on a box's side: drag from it to another box to join them
     const port = e.target.closest('.bd-port');
     if (port && id) { gesture = { kind: 'link', from: id, side: port.dataset.side }; pane.classList.add('linking'); return; }
@@ -251,7 +240,7 @@ export function mountBoard(el, ydoc, ui) {
       const n = nodes.get(g.from)?.toJSON();
       if (!n) return;
       // over another box the arrow already joins the side it would take; elsewhere its tip is the pointer
-      const over = document.elementsFromPoint(e.clientX, e.clientY).map((x) => x.closest?.('.bd-node, .bd-stroke')).find(Boolean)?.dataset.id;
+      const over = document.elementsFromPoint(e.clientX, e.clientY).map((x) => x.closest?.('.bd-node, .bd-arrow')).find(Boolean)?.dataset.id;
       const target = over && over !== g.from && nodes.get(over)?.toJSON(), from = sidePoint(n, g.side);
       let t = target && sidePoint(target, nearestSide(target, p.x, p.y));
       if (!t) {
@@ -295,14 +284,14 @@ export function mountBoard(el, ydoc, ui) {
     } else if (g.kind === 'link') {
       q('.bd-rubber').hidden = true; pane.classList.remove('linking');
       const under = document.elementsFromPoint(e.clientX, e.clientY);
-      const to = under.map((x) => x.closest?.('.bd-node, .bd-stroke')).find(Boolean)?.dataset.id, target = to && nodes.get(to)?.toJSON();
+      const to = under.map((x) => x.closest?.('.bd-node, .bd-arrow')).find(Boolean)?.dataset.id, target = to && nodes.get(to)?.toJSON();
       if (target && to !== g.from) {
         // the dot it was dropped on, else the side nearest to where it was let go
         const p = toWorld(e.clientX, e.clientY), sides = { fromSide: g.side, toSide: under.find((x) => x.classList?.contains('bd-port'))?.dataset.side || nearestSide(target, p.x, p.y) };
         edges.set(newId(), new Y.Map(Object.entries({ from: g.from, to, ...sides, ...(color && { color }) })));
       }
     } else if (g.kind === 'move' && g.moved) {
-      ydoc.transact(() => { for (const [id, s] of g.start) { const m = nodes.get(id); if (!m) continue; const stroke = m.get('type') === 'stroke'; m.set('x', stroke ? s.x + g.dx : snap(s.x + g.dx)); m.set('y', stroke ? s.y + g.dy : snap(s.y + g.dy)); } });
+      ydoc.transact(() => { for (const [id, s] of g.start) { const m = nodes.get(id); if (!m) continue; const free = m.get('type') === 'arrow'; m.set('x', free ? s.x + g.dx : snap(s.x + g.dx)); m.set('y', free ? s.y + g.dy : snap(s.y + g.dy)); } });
     } else if (g.kind === 'resize' && g.size) {
       const m = nodes.get(g.id);
       if (m) ydoc.transact(() => { m.set('width', g.size.width); m.set('height', g.size.height); });
