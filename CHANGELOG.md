@@ -5,6 +5,12 @@ publishes the section for a tag as its release notes, and the in-app update
 popup shows it: write a `## vX.Y.Z` section before tagging (CI refuses tags
 without one). Keep it to what users notice, one line each.
 
+## v0.6.1
+
+- Rename is just a rename now: the box holds the name only and the note or folder stays where it is (drag it in the sidebar to move it)
+- A cleaner update window: what's new, download progress, and a clear installed or failed message
+- The update button in the title bar turns into Restart once the new version is installed
+
 ## v0.6.0
 
 - Export and the daily backup now include the calendar (calendar.json); importing that folder brings the events back
