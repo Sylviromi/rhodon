@@ -5,6 +5,21 @@ publishes the section for a tag as its release notes, and the in-app update
 popup shows it: write a `## vX.Y.Z` section before tagging (CI refuses tags
 without one). Keep it to what users notice, one line each.
 
+## v0.4.0
+
+- Calendar: month, week and day views; events with times, colours, tags and linked notes; drag an event to move it or its edge to change its length
+- Calendar: repeating events shown as one connected bar, birthdays every year, public holidays for a few countries
+- Calendar: a small month in the sidebar opens it; on the desktop a script panel adds many events at once
+- Reminders: pick "Remind me" on an event; it shows in the app, as a desktop notification, and on the phone even when Rhodon is closed
+- Whiteboards: boards next to your notes with text, note cards, images, drawing and curved arrows; saved in Obsidian's .canvas format
+- Editing and preview now look the same: same font, headings, code and quotes
+- New notes and whiteboards ask for a name first; left empty they are Untitled
+- Room to scroll the last line up from the bottom of the window
+- Rounded window corners on GNOME
+- Phone: the menu button and the edge swipe open the sidebar reliably
+- Phone: drag a note or folder in the sidebar to move it
+- A new flat crystal icon
+
 ## v0.3.0
 
 - Updates now come as numbered releases: a download button in the title bar shows what's new, installs with a progress bar and asks before restarting
