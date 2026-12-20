@@ -101,12 +101,6 @@ $('win-close').onclick = async () => {
   try { await cur?.save?.(); } catch (e) { $('title').textContent = 'Not saved: ' + e; return; }
   winCall('close')();
 };
-// on GNOME the window is transparent and frameless, so the page draws the rounded corners; square when maximized
-if (appWindow && window.__rhodonRounded) {
-  document.documentElement.classList.add('framed');
-  const corners = () => appWindow.isMaximized().then((m) => document.documentElement.classList.toggle('maximized', m)).catch(() => {});
-  corners(); addEventListener('resize', corners);
-}
 $('titlebar').ondblclick = (e) => { if (!e.target.closest('button')) winCall('toggleMaximize')(); };
 for (const el of document.querySelectorAll('.rz')) {
   el.addEventListener('mousedown', (e) => {
