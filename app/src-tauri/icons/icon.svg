@@ -1,13 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <rect width="512" height="512" rx="114" fill="#1c1420"/>
-  <polygon points="268,58 372,146 256,250" fill="#ffe0ea"/>
-  <polygon points="372,146 336,232 256,250" fill="#ffc2d3"/>
-  <polygon points="336,232 398,330 256,250" fill="#f07599"/>
-  <polygon points="398,330 352,452 256,250" fill="#d4466f"/>
-  <polygon points="352,452 222,478 256,250" fill="#a92a52"/>
-  <polygon points="222,478 104,440 256,250" fill="#6e1533"/>
-  <polygon points="104,440 118,318 256,250" fill="#5c112b"/>
-  <polygon points="118,318 84,210 256,250" fill="#8a1e40"/>
-  <polygon points="84,210 176,140 256,250" fill="#9c2449"/>
-  <polygon points="176,140 268,58 256,250" fill="#e35a82"/>
+  <g transform="translate(256,256) scale(0.8333) translate(-256,-256)">
+    <polygon points="268,58 372,146 256,250" fill="#ffe0ea"/>
+    <polygon points="372,146 336,232 256,250" fill="#ffc2d3"/>
+    <polygon points="336,232 398,330 256,250" fill="#f07599"/>
+    <polygon points="398,330 352,452 256,250" fill="#d4466f"/>
+    <polygon points="352,452 222,478 256,250" fill="#a92a52"/>
+    <polygon points="222,478 104,440 256,250" fill="#6e1533"/>
+    <polygon points="104,440 118,318 256,250" fill="#5c112b"/>
+    <polygon points="118,318 84,210 256,250" fill="#8a1e40"/>
+    <polygon points="84,210 176,140 256,250" fill="#9c2449"/>
+    <polygon points="176,140 268,58 256,250" fill="#e35a82"/>
+  </g>
 </svg>
