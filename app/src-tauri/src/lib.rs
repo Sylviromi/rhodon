@@ -299,23 +299,23 @@ fn debug_log(_msg: String) {}
 
 /// WebKitGTK's DMA-BUF renderer on the NVIDIA driver stopped painting after scrolling Settings on
 /// Hyprland (Intel + NVIDIA laptop). Turning it off copies every frame through the CPU: a 60-card
-/// whiteboard panned at 4 fps. So a laptop with another GPU renders on that one through Mesa (59 fps),
-/// and only NVIDIA-only machines lose DMA-BUF. Either env var set by hand wins.
+/// whiteboard panned at 4 fps. Rendering on the Intel GPU through Mesa froze the window at launch
+/// (WebKit 2.54), so frames stay on the NVIDIA GPU and reach the window through shared memory,
+/// which pans smoothly. Any of these env vars set by hand wins.
 #[cfg(target_os = "linux")]
 fn pick_gpu() {
-    const MESA: &str = "/usr/share/glvnd/egl_vendor.d/50_mesa.json";
     let set = |k: &str| std::env::var_os(k).is_some();
-    if !Path::new("/proc/driver/nvidia").exists() || set("WEBKIT_DISABLE_DMABUF_RENDERER") || set("__EGL_VENDOR_LIBRARY_FILENAMES") {
+    if !Path::new("/proc/driver/nvidia").exists()
+        || ["WEBKIT_DISABLE_DMABUF_RENDERER", "WEBKIT_DMABUF_RENDERER_FORCE_SHM", "__EGL_VENDOR_LIBRARY_FILENAMES"].into_iter().any(set)
+    {
         return;
     }
-    let other_gpu = std::fs::read_dir("/sys/class/drm").into_iter().flatten().flatten()
-        .filter_map(|e| std::fs::read_to_string(e.path().join("device/vendor")).ok())
-        .any(|v| v.trim() != "0x10de");
-    if other_gpu && Path::new(MESA).exists() {
-        std::env::set_var("__EGL_VENDOR_LIBRARY_FILENAMES", MESA);
-    } else {
-        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    // left alone, glvnd hands a display driven by the Intel GPU to Mesa, which is the path that froze
+    const NVIDIA: &str = "/usr/share/glvnd/egl_vendor.d/10_nvidia.json";
+    if Path::new(NVIDIA).exists() {
+        std::env::set_var("__EGL_VENDOR_LIBRARY_FILENAMES", NVIDIA);
     }
+    std::env::set_var("WEBKIT_DMABUF_RENDERER_FORCE_SHM", "1");
 }
 
 pub fn run() {
