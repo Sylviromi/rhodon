@@ -5,6 +5,10 @@ publishes the section for a tag as its release notes, and the in-app update
 popup shows it: write a `## vX.Y.Z` section before tagging (CI refuses tags
 without one). Keep it to what users notice, one line each.
 
+## v0.6.3
+
+- Fixes the window freezing at launch on laptops with Intel and NVIDIA graphics
+
 ## v0.6.2
 
 - A pasted or dropped image goes on its own line below the cursor instead of splitting the sentence it lands in
