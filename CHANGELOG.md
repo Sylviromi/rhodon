@@ -5,6 +5,12 @@ publishes the section for a tag as its release notes, and the in-app update
 popup shows it: write a `## vX.Y.Z` section before tagging (CI refuses tags
 without one). Keep it to what users notice, one line each.
 
+## v0.6.2
+
+- A pasted or dropped image goes on its own line below the cursor instead of splitting the sentence it lands in
+- The image shows right after pasting instead of its markdown text
+- Notes with large images stay responsive: each image is decoded once instead of on every redraw
+
 ## v0.6.1
 
 - Rename is just a rename now: the box holds the name only and the note or folder stays where it is (drag it in the sidebar to move it)
