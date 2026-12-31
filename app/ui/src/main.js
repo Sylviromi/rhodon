@@ -649,10 +649,12 @@ function closeCurrent(msg) {
 }
 
 // vault images for the preview and the editor's live preview, read once
+// as blob: URLs, so every redraw reuses WebKit's decoded image instead of parsing megabytes of data: URL again
+const blobUrl = (data) => URL.createObjectURL(new Blob([fromB64(data.slice(data.indexOf(',') + 1))], { type: data.slice(5, data.indexOf(';')) }));
 const liveImage = (src) => {
   const path = vaultPath(src);
   if (!path) return Promise.resolve(null);
-  if (!imageCache.has(path)) imageCache.set(path, quietInv('read_image', { path }).catch(() => { imageCache.delete(path); return null; }));
+  if (!imageCache.has(path)) imageCache.set(path, quietInv('read_image', { path }).then(blobUrl).catch(() => { imageCache.delete(path); return null; }));
   return Promise.resolve(imageCache.get(path));
 };
 // live preview also takes the rendered view's font, so editing and reading look alike
@@ -674,12 +676,16 @@ async function insertImages(view, files) {
     if (f.size > 8 * 1024 * 1024) { toast(`${f.name || 'Image'} is larger than 8 MB`, { error: true }); continue; }
     const path = await inv('save_attachment', { name: f.name || 'image', data: toB64(new Uint8Array(await f.arrayBuffer())) }).catch(() => null);
     if (!path || !view.dom.isConnected) continue;
-    const { from, to } = view.state.selection.main;
-    // a blank line first, or markdown folds the image into the list item or paragraph above
-    const doc = view.state.doc, line = doc.lineAt(from);
-    const gap = from > line.from ? '\n\n' : line.number > 1 && doc.line(line.number - 1).text.trim() ? '\n' : '';
-    const insert = `${gap}![](${path})`;
-    view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length }, scrollIntoView: true, userEvent: 'input' });
+    // the image gets a paragraph of its own after the cursor's line, never splitting it, with blank lines
+    // around it so markdown does not fold it into the text; the cursor goes below so it shows as a picture
+    const doc = view.state.doc, line = doc.lineAt(view.state.selection.main.head);
+    const blank = !line.text.trim();
+    const before = blank ? (line.number > 1 && doc.line(line.number - 1).text.trim() ? '\n' : '') : '\n\n';
+    const next = line.number < doc.lines ? doc.line(line.number + 1).text : null;
+    // the cursor lands on the blank line below: a new one, or the one already there
+    const reuse = next !== null && !next.trim();
+    const at = blank ? line.from : line.to, insert = `${before}![](${path})${reuse ? '' : '\n'}`;
+    view.dispatch({ changes: { from: at, to: blank ? line.to : at, insert }, selection: { anchor: at + insert.length + (reuse ? 1 : 0) }, scrollIntoView: true, userEvent: 'input' });
   }
 }
 const imagesOf = (list) => [...(list || [])].filter((f) => f.type.startsWith('image/'));
